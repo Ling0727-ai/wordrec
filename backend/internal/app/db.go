@@ -155,9 +155,6 @@ func seedDefaults(db *sql.DB, cfg Config) error {
 	if err := ensureUser(db, cfg.AdminUser, "系统管理员", cfg.AdminPass, "admin"); err != nil {
 		return err
 	}
-	if err := ensureUser(db, cfg.TeacherUser, "示范老师", cfg.TeacherPass, "mini-admin"); err != nil {
-		return err
-	}
 
 	var count int
 	if err := db.QueryRow("SELECT COUNT(1) FROM words").Scan(&count); err != nil {

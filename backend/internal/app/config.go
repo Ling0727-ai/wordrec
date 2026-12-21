@@ -13,8 +13,6 @@ type Config struct {
 	AllowedOrigin string
 	AdminUser     string
 	AdminPass     string
-	TeacherUser   string
-	TeacherPass   string
 }
 
 func LoadConfig() Config {
@@ -25,8 +23,6 @@ func LoadConfig() Config {
 		AllowedOrigin: envOr("ALLOWED_ORIGIN", "*"),
 		AdminUser:     envOr("ADMIN_USERNAME", "admin"),
 		AdminPass:     envOr("ADMIN_PASSWORD", "admin123456"),
-		TeacherUser:   envOr("TEACHER_USERNAME", "teacher"),
-		TeacherPass:   envOr("TEACHER_PASSWORD", "teacher123456"),
 	}
 }
 
