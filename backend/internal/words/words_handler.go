@@ -1,0 +1,126 @@
+package words
+
+import (
+	"io"
+	"strconv"
+	"strings"
+
+	"wordrec/common/httpx"
+	"wordrec/internal/auth"
+
+	"github.com/gin-gonic/gin"
+)
+
+type Handler struct {
+	svc *Service
+}
+
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
+}
+
+func (h *Handler) List(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "30"))
+
+	res, err := h.svc.List(WordListQuery{
+		Query:      c.Query("q"),
+		POS:        c.Query("pos"),
+		Filter:     c.DefaultQuery("filter", "all"),
+		Sort:       c.DefaultQuery("sort", "id_asc"),
+		Page:       page,
+		PageSize:   pageSize,
+		StudentUID: u.ID,
+	})
+	if err != nil {
+		httpx.InternalError(c, "查询单词失败")
+		return
+	}
+	httpx.OK(c, res)
+}
+
+func (h *Handler) ListPOS(c *gin.Context) {
+	items, err := h.svc.ListPOS()
+	if err != nil {
+		httpx.InternalError(c, "获取词性列表失败")
+		return
+	}
+	httpx.OK(c, items)
+}
+
+func (h *Handler) Import(c *gin.Context) {
+	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "auto")))
+	mode := c.DefaultQuery("mode", "skip")
+
+	// Support multipart file upload first.
+	if file, header, err := c.Request.FormFile("file"); err == nil {
+		defer file.Close()
+		raw, readErr := io.ReadAll(io.LimitReader(file, 10<<20))
+		if readErr != nil {
+			httpx.BadRequest(c, "读取上传文件失败")
+			return
+		}
+		if mode == "skip" {
+			if m := c.PostForm("mode"); m != "" {
+				mode = m
+			}
+		}
+		ext := strings.ToLower(header.Filename)
+		if format == "json" || (format == "auto" && strings.HasSuffix(ext, ".json")) {
+			res, err := h.svc.ImportRawJSON(raw, mode)
+			if err != nil {
+				httpx.BadRequest(c, err.Error())
+				return
+			}
+			httpx.OK(c, res)
+			return
+		}
+		res, err := h.svc.ImportCSV(string(raw), mode)
+		if err != nil {
+			httpx.BadRequest(c, err.Error())
+			return
+		}
+		httpx.OK(c, res)
+		return
+	}
+
+	// Otherwise parse raw body (CSV or JSON).
+	raw, err := io.ReadAll(io.LimitReader(c.Request.Body, 10<<20))
+	if err != nil {
+		httpx.BadRequest(c, "读取请求体失败")
+		return
+	}
+	if len(raw) == 0 {
+		httpx.BadRequest(c, "导入内容为空")
+		return
+	}
+
+	if format == "csv" {
+		res, err := h.svc.ImportCSV(string(raw), mode)
+		if err != nil {
+			httpx.BadRequest(c, err.Error())
+			return
+		}
+		httpx.OK(c, res)
+		return
+	}
+
+	trimmed := strings.TrimSpace(string(raw))
+	if format == "json" || (format == "auto" && strings.HasPrefix(trimmed, "{")) {
+		res, err := h.svc.ImportRawJSON(raw, mode)
+		if err != nil {
+			httpx.BadRequest(c, err.Error())
+			return
+		}
+		httpx.OK(c, res)
+		return
+	}
+
+	res, err := h.svc.ImportCSV(string(raw), mode)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, res)
+}

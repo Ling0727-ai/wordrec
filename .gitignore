@@ -1,0 +1,20 @@
+# Dependencies & build outputs
+frontend/node_modules/
+frontend/dist/
+backend/wordrec-server
+backend/wordrec-server.exe
+
+# Local database & env
+backend/data/
+*.db
+*.db-shm
+*.db-wal
+.env
+*.env.local
+!*.env.example
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

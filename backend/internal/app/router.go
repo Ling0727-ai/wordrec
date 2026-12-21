@@ -1,0 +1,115 @@
+package app
+
+import (
+	"database/sql"
+	"net/http"
+
+	"wordrec/common/httpx"
+	"wordrec/internal/admin"
+	"wordrec/internal/auth"
+	"wordrec/internal/study"
+	"wordrec/internal/teacher"
+	"wordrec/internal/words"
+
+	"github.com/gin-gonic/gin"
+)
+
+// NewRouter builds the Gin engine and registers all API routes.
+func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Logger(), gin.Recovery(), corsMiddleware(cfg.AllowedOrigin))
+
+	authSvc := auth.NewService(db, cfg.JWTSecret)
+	authH := auth.NewHandler(authSvc)
+
+	wordsSvc := words.NewService(db)
+	wordsH := words.NewHandler(wordsSvc)
+
+	studySvc := study.NewService(db)
+	studyH := study.NewHandler(studySvc)
+
+	teacherSvc := teacher.NewService(db)
+	teacherH := teacher.NewHandler(teacherSvc)
+
+	adminSvc := admin.NewService(db)
+	adminH := admin.NewHandler(adminSvc)
+
+	r.GET("/healthz", func(c *gin.Context) {
+		httpx.OK(c, gin.H{"status": "ok"})
+	})
+
+	api := r.Group("/api")
+	{
+		// Public auth endpoints
+		api.POST("/auth/login", authH.Login)
+		api.POST("/auth/register", authH.Register)
+
+		// Authenticated endpoints
+		authed := api.Group("")
+		authed.Use(authH.RequireAuth())
+		{
+			authed.GET("/auth/me", authH.Me)
+
+			// Shared word bank browsing
+			authed.GET("/words", wordsH.List)
+			authed.GET("/words/pos", wordsH.ListPOS)
+
+			// Student study endpoints
+			studyGroup := authed.Group("/study")
+			{
+				studyGroup.GET("/overview", studyH.Overview)
+				studyGroup.GET("/session", studyH.Session)
+				studyGroup.POST("/answer", studyH.RecordAnswer)
+				studyGroup.POST("/submit", studyH.Submit)
+				studyGroup.GET("/mistakes", studyH.Mistakes)
+				studyGroup.DELETE("/mistakes/:wid", studyH.RemoveMistake)
+			}
+
+			// Teacher (mini-admin) endpoints
+			teacherGroup := authed.Group("/teacher")
+			teacherGroup.Use(auth.RequireRoles(auth.RoleMiniAdmin, auth.RoleAdmin))
+			{
+				teacherGroup.GET("/students", teacherH.Students)
+				teacherGroup.GET("/students/:id", teacherH.StudentDetail)
+				teacherGroup.POST("/words/import", wordsH.Import)
+				teacherGroup.POST("/invites", teacherH.GenerateInvites)
+				teacherGroup.GET("/invites", teacherH.ListInvites)
+				teacherGroup.POST("/assignments", teacherH.CreateAssignment)
+				teacherGroup.GET("/assignments", teacherH.ListAssignments)
+			}
+
+			// Admin endpoints (strictly NO individual answer details)
+			adminGroup := authed.Group("/admin")
+			adminGroup.Use(auth.RequireRoles(auth.RoleAdmin))
+			{
+				adminGroup.GET("/summary", adminH.Summary)
+				adminGroup.GET("/users", adminH.ListUsers)
+				adminGroup.POST("/users", adminH.CreateUser)
+				adminGroup.PATCH("/users/:id/role", adminH.UpdateRole)
+				adminGroup.PATCH("/users/:id/status", adminH.UpdateStatus)
+				adminGroup.POST("/users/:id/reset-records", adminH.ResetRecords)
+				adminGroup.GET("/login-logs", adminH.LoginLogs)
+			}
+		}
+	}
+
+	return r
+}
+
+func corsMiddleware(allowedOrigin string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		origin := allowedOrigin
+		if origin == "" {
+			origin = "*"
+		}
+		c.Header("Access-Control-Allow-Origin", origin)
+		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		c.Header("Access-Control-Max-Age", "86400")
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}

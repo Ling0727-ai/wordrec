@@ -1,0 +1,7 @@
+data/
+*.db
+*.db-shm
+*.db-wal
+.env
+wordrec-server
+wordrec-server.exe

@@ -1,0 +1,67 @@
+package teacher
+
+type StudentProgress struct {
+	ID            int64  `json:"id"`
+	Username      string `json:"username"`
+	Name          string `json:"name"`
+	SessionCount  int    `json:"session_count"`
+	TotalCorrect  int    `json:"total_correct"`
+	TotalWrong    int    `json:"total_wrong"`
+	MistakeCount  int    `json:"mistake_count"`
+	LastStudiedAt string `json:"last_studied_at"`
+}
+
+type InviteCodeItem struct {
+	ID        int64  `json:"id"`
+	Code      string `json:"code"`
+	UsedBy    *int64 `json:"used_by,omitempty"`
+	UsedAt    string `json:"used_at,omitempty"`
+	ExpiresAt string `json:"expires_at"`
+	CreatedAt string `json:"created_at"`
+	Status    string `json:"status"` // "active" | "used" | "expired"
+}
+
+type GenerateInvitesRequest struct {
+	Count int `json:"count"`
+}
+
+type CreateAssignmentRequest struct {
+	StudentIDs []int64 `json:"student_ids"`
+	Title      string  `json:"title"`
+	DueDate    string  `json:"due_date"`
+	WordIDs    []int64 `json:"word_ids"`
+}
+
+type AssignmentSummary struct {
+	ID          int64  `json:"id"`
+	Title       string `json:"title"`
+	StudentID   int64  `json:"student_id"`
+	StudentName string `json:"student_name"`
+	DueDate     string `json:"due_date"`
+	WordCount   int    `json:"word_count"`
+	CreatedAt   string `json:"created_at"`
+}
+
+type StudentRecordDetail struct {
+	ID        int64  `json:"id"`
+	Range     string `json:"range"`
+	CC        int    `json:"cc"`
+	IC        int    `json:"ic"`
+	CreatedAt string `json:"created_at"`
+}
+
+type StudentMistakeDetail struct {
+	WID       int64  `json:"wid"`
+	Word      string `json:"word"`
+	Trans     string `json:"trans"`
+	Times     int    `json:"times"`
+	UpdatedAt string `json:"updated_at"`
+}
+
+type StudentDetail struct {
+	ID       int64                  `json:"id"`
+	Username string                 `json:"username"`
+	Name     string                 `json:"name"`
+	Records  []StudentRecordDetail  `json:"records"`
+	Mistakes []StudentMistakeDetail `json:"mistakes"`
+}
