@@ -13,8 +13,8 @@ import (
 	"wordrec/common/timeutil"
 )
 
-// posPattern matches standard English part-of-speech markers followed by whitespace or end-of-token.
-var posPattern = regexp.MustCompile(`(?i)\b(n|v|vt|vi|adj|adv|conj|pron|prep|num|art|int|aux)\.\s`)
+// posPattern matches standard English part-of-speech markers followed by whitespace.
+var posPattern = regexp.MustCompile(`(?i)\b(modal\s+verb|auxiliary\s+verb|aux\s+verb|indefinite\s+article|definite\s+article|n|v|vt|vi|adj|adv|conj|pron|prep|num|art|int|aux|abbr|det|article|verb|phrase|pref|suf)\.\s`)
 
 type Service struct {
 	db *sql.DB
@@ -24,14 +24,25 @@ func NewService(db *sql.DB) *Service {
 	return &Service{db: db}
 }
 
-// ExtractPOS validates that trans contains a POS tag with trailing space (e.g. "n. ", "v. ").
+// ExtractPOS validates that trans contains a POS tag with trailing space (e.g. "n. ", "v. ", "abbr. ", "modal verb. ").
 func ExtractPOS(trans string) (string, bool) {
 	t := strings.TrimSpace(trans)
 	m := posPattern.FindStringSubmatch(t)
 	if len(m) < 2 {
 		return "", false
 	}
-	return strings.ToLower(m[1]) + ".", true
+	tag := strings.Join(strings.Fields(strings.ToLower(m[1])), " ")
+	switch tag {
+	case "modal verb":
+		tag = "modal v"
+	case "auxiliary verb", "aux verb":
+		tag = "aux"
+	case "indefinite article", "definite article", "article":
+		tag = "art"
+	case "verb":
+		tag = "v"
+	}
+	return tag + ".", true
 }
 
 func (s *Service) List(q WordListQuery) (WordListResult, error) {

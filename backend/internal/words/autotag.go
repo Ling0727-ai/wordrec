@@ -275,8 +275,10 @@ func (s *Service) PullWordBank(req PullWordBankRequest) (ImportResult, error) {
 	}
 
 	limit := req.Limit
-	if limit <= 0 || limit > 5000 {
-		limit = 300
+	if limit <= 0 {
+		limit = 50000
+	} else if limit > 50000 {
+		limit = 50000
 	}
 
 	client := &http.Client{Timeout: 25 * time.Second}
@@ -288,7 +290,7 @@ func (s *Service) PullWordBank(req PullWordBankRequest) (ImportResult, error) {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return ImportResult{}, fmt.Errorf("远端返回错误状态码: %d", resp.StatusCode)
 	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 15<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 50<<20))
 	if err != nil {
 		return ImportResult{}, fmt.Errorf("读取远端词库失败: %w", err)
 	}

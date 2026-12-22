@@ -876,12 +876,12 @@ export function TeacherPage() {
               <input
                 type="number"
                 min={10}
-                max={5000}
+                max={50000}
                 className="input"
-                style={{ width: 90 }}
+                style={{ width: 105 }}
                 value={pullLimit}
-                onChange={(e) => setPullLimit(Math.max(10, Math.min(5000, Number(e.target.value) || 300)))}
-                title="最多拉取词数"
+                onChange={(e) => setPullLimit(Math.max(10, Math.min(50000, Number(e.target.value) || 300)))}
+                title="最多拉取词数（10–50000）"
               />
               <select
                 className="select"

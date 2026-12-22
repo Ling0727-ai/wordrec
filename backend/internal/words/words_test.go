@@ -19,6 +19,11 @@ func TestExtractPOS(t *testing.T) {
 		{"conj. 虽然", "conj."},
 		{"pron. 他", "pron."},
 		{"adv. 清晰地", "adv."},
+		{"abbr. 光盘", "abbr."},
+		{"indefinite article. 一（个）", "art."},
+		{"modal verb. 应当，应该", "modal v."},
+		{"auxiliary verb. 助动词", "aux."},
+		{"det. 一些", "det."},
 	}
 	for _, tc := range valid {
 		got, ok := ExtractPOS(tc.in)
