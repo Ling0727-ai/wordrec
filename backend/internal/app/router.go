@@ -84,6 +84,7 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/words/presets", wordsH.ListPresets)
 				teacherGroup.POST("/words/pull", wordsH.PullWordBank)
 				teacherGroup.POST("/words/auto-tag", wordsH.AutoTag)
+				teacherGroup.POST("/words/calibrate-difficulty", wordsH.CalibrateDifficulty)
 				teacherGroup.POST("/invites", teacherH.GenerateInvites)
 				teacherGroup.GET("/invites", teacherH.ListInvites)
 				teacherGroup.POST("/assignments", teacherH.CreateAssignment)

@@ -98,6 +98,15 @@ func (h *Handler) AutoTag(c *gin.Context) {
 	httpx.OK(c, res)
 }
 
+func (h *Handler) CalibrateDifficulty(c *gin.Context) {
+	res, err := h.svc.CalibrateDifficultyByFrequency()
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, res)
+}
+
 func (h *Handler) Import(c *gin.Context) {
 	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "auto")))
 	mode := c.DefaultQuery("mode", "skip")

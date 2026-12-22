@@ -170,6 +170,12 @@ export function WordsPage() {
             查询
           </button>
         </div>
+        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.55 }}>
+          难度说明：<span className="badge badge-green" style={{ padding: '0 5px', fontSize: 10.5 }}>简单</span> 高频 Top 1500 / 小学初中 ·{' '}
+          <span className="badge badge-blue" style={{ padding: '0 5px', fontSize: 10.5 }}>中等</span> 词频 1501–4000 / 高中 CET-4 ·{' '}
+          <span className="badge badge-amber" style={{ padding: '0 5px', fontSize: 10.5 }}>较难</span> 词频 4001–8000 / CET-6 考研 TOEFL ·{' '}
+          <span className="badge badge-red" style={{ padding: '0 5px', fontSize: 10.5 }}>困难</span> 低频词 / SAT GRE
+        </div>
 
         {loading ? (
           <div className="empty-state">加载中...</div>

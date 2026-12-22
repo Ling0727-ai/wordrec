@@ -62,6 +62,7 @@ export function TeacherPage() {
   const [pullMode, setPullMode] = useState<'skip' | 'overwrite'>('skip')
   const [pulling, setPulling] = useState(false)
   const [autoTagging, setAutoTagging] = useState(false)
+  const [calibrating, setCalibrating] = useState(false)
   const [wordsLoading, setWordsLoading] = useState(false)
   const [assignTitle, setAssignTitle] = useState('')
   const [assignDue, setAssignDue] = useState('')
@@ -262,6 +263,26 @@ export function TeacherPage() {
       void loadWords({ page: 1 })
     } else {
       setErr(res.error || '自动标注失败')
+    }
+  }
+
+  const handleCalibrateDifficulty = async () => {
+    setErr('')
+    setMsg('')
+    setCalibrating(true)
+    const res = await apiRequest<{ total: number; matched_freq: number; updated: number }>(
+      '/api/teacher/words/calibrate-difficulty',
+      { method: 'POST' },
+    )
+    setCalibrating(false)
+    if (res.ok && res.data) {
+      setMsg(
+        `词频精准校准完成：共扫描 ${res.data.total} 词，命中 Google 10k 高频词表 ${res.data.matched_freq} 词，更新难度 ${res.data.updated} 词`,
+      )
+      void loadPOS()
+      void loadWords({ page: 1 })
+    } else {
+      setErr(res.error || '精准校准失败')
     }
   }
 
@@ -807,15 +828,27 @@ export function TeacherPage() {
                 <CloudDownload size={18} color="var(--primary)" />
                 从网络拉取词库 & 自动标注标签
               </h3>
-              <button
-                type="button"
-                className="btn btn-outline btn-sm"
-                disabled={autoTagging}
-                onClick={() => void handleAutoTag()}
-              >
-                <Sparkles size={14} />
-                {autoTagging ? '标注中...' : '一键自动标注已有词库'}
-              </button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-sm"
+                  disabled={autoTagging}
+                  onClick={() => void handleAutoTag()}
+                >
+                  <Sparkles size={14} />
+                  {autoTagging ? '标注中...' : '补全缺失标签'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={calibrating}
+                  onClick={() => void handleCalibrateDifficulty()}
+                  title="拉取 Google 10k 真实英语词频表，按词频排名精准重算全库难度"
+                >
+                  <Sparkles size={14} />
+                  {calibrating ? '校准中...' : '按词频精准校准难度'}
+                </button>
+              </div>
             </div>
             <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--text-muted)' }}>
               内置初中、高中、CET-4、CET-6、考研、TOEFL、SAT 开源词库，也可粘贴自定义 JSON / CSV 链接，拉取时自动标注 <strong>来源 (from)</strong> 与 <strong>难度</strong> 标签。
@@ -901,6 +934,9 @@ export function TeacherPage() {
                 <CloudDownload size={15} />
                 {pulling ? '拉取中...' : '拉取并导入'}
               </button>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)', lineHeight: 1.55 }}>
+              难度说明：支持 <strong>Google 10k 真实词频表精准校准</strong>（Top 1500 → 简单、1501–4000 → 中等、4001–8000 → 较难、低频词 → 困难/回退考纲）；拉取覆盖重复词时自动保留更低难度。未校准前按词库来源映射（简单：小学/初中；中等：高中/CET-4；较难：CET-6/考研/TOEFL/IELTS；困难：SAT/GRE），未知来源按词形复杂度评分。
             </div>
           </div>
 

@@ -53,6 +53,12 @@ type AutoTagResult struct {
 	Updated int `json:"updated"`
 }
 
+type CalibrateResult struct {
+	Total       int `json:"total"`
+	MatchedFreq int `json:"matched_freq"`
+	Updated     int `json:"updated"`
+}
+
 type WordListResult struct {
 	Items    []Word `json:"items"`
 	Total    int    `json:"total"`

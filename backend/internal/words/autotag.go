@@ -446,12 +446,14 @@ func (s *Service) importEntriesWithMeta(entries map[string]string, mode, source,
 		}
 
 		var existingID int64
-		err := tx.QueryRow(`SELECT id FROM words WHERE LOWER(word) = LOWER(?)`, word).Scan(&existingID)
+		var existingDiff string
+		err := tx.QueryRow(`SELECT id, difficulty FROM words WHERE LOWER(word) = LOWER(?)`, word).Scan(&existingID, &existingDiff)
 		if err == nil {
 			if overwrite {
+				finalDiff := pickEasierDifficulty(existingDiff, diff)
 				if _, err := tx.Exec(
 					`UPDATE words SET trans = ?, pos = ?, source = ?, difficulty = ? WHERE id = ?`,
-					trans, pos, src, diff, existingID,
+					trans, pos, src, finalDiff, existingID,
 				); err != nil {
 					return res, err
 				}
@@ -477,6 +479,132 @@ func (s *Service) importEntriesWithMeta(entries map[string]string, mode, source,
 
 	if err := tx.Commit(); err != nil {
 		return res, err
+	}
+	return res, nil
+}
+
+const freqListURL = "https://raw.githubusercontent.com/first20hours/google-10000-english/master/google-10000-english-no-swears.txt"
+
+func difficultyRank(d string) int {
+	switch strings.TrimSpace(d) {
+	case DiffEasy:
+		return 1
+	case DiffMedium:
+		return 2
+	case DiffHard:
+		return 3
+	case DiffExpert:
+		return 4
+	default:
+		return 99
+	}
+}
+
+func pickEasierDifficulty(a, b string) string {
+	ra := difficultyRank(a)
+	rb := difficultyRank(b)
+	if ra <= rb && ra < 99 {
+		return a
+	}
+	return b
+}
+
+func difficultyFromFreqRank(rank int) string {
+	switch {
+	case rank <= 1500:
+		return DiffEasy
+	case rank <= 4000:
+		return DiffMedium
+	case rank <= 8000:
+		return DiffHard
+	default:
+		return DiffExpert
+	}
+}
+
+// CalibrateDifficultyByFrequency downloads Google 10k English frequency list and grades all words by real usage rank.
+func (s *Service) CalibrateDifficultyByFrequency() (CalibrateResult, error) {
+	client := &http.Client{Timeout: 20 * time.Second}
+	resp, err := client.Get(freqListURL)
+	if err != nil {
+		return CalibrateResult{}, fmt.Errorf("拉取词频表失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return CalibrateResult{}, fmt.Errorf("词频表返回状态码错误: %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 5<<20))
+	if err != nil {
+		return CalibrateResult{}, fmt.Errorf("读取词频表失败: %w", err)
+	}
+
+	freqMap := make(map[string]int, 10500)
+	rank := 0
+	for _, line := range strings.Split(string(raw), "\n") {
+		w := strings.ToLower(strings.TrimSpace(line))
+		if w == "" {
+			continue
+		}
+		rank++
+		if _, exists := freqMap[w]; !exists {
+			freqMap[w] = rank
+		}
+	}
+	if len(freqMap) < 1000 {
+		return CalibrateResult{}, fmt.Errorf("词频表内容异常（仅解析出 %d 词）", len(freqMap))
+	}
+
+	rows, err := s.db.Query(`SELECT id, word, pos, source, difficulty FROM words`)
+	if err != nil {
+		return CalibrateResult{}, err
+	}
+	type item struct {
+		id              int64
+		word, pos       string
+		source, curDiff string
+	}
+	items := make([]item, 0)
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.word, &it.pos, &it.source, &it.curDiff); err == nil {
+			items = append(items, it)
+		}
+	}
+	_ = rows.Close()
+
+	tx, err := s.db.Begin()
+	if err != nil {
+		return CalibrateResult{}, err
+	}
+	defer tx.Rollback()
+
+	res := CalibrateResult{Total: len(items)}
+	for _, it := range items {
+		key := strings.ToLower(strings.TrimSpace(it.word))
+		var newDiff string
+		if r, ok := freqMap[key]; ok {
+			res.MatchedFreq++
+			newDiff = difficultyFromFreqRank(r)
+		} else {
+			// Not in top 10k frequent English words: fall back to source syllabus or heuristic, never below 较难 unless syllabus says so.
+			fallback := InferDifficulty(it.word, it.pos, it.source)
+			if it.source == "" || it.source == "手动导入" || it.source == "网络导入" || it.source == "内置词库" {
+				newDiff = DiffExpert
+			} else {
+				newDiff = fallback
+			}
+		}
+
+		if newDiff != it.curDiff {
+			if _, err := tx.Exec(`UPDATE words SET difficulty = ? WHERE id = ?`, newDiff, it.id); err != nil {
+				return CalibrateResult{}, err
+			}
+			res.Updated++
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return CalibrateResult{}, err
 	}
 	return res, nil
 }
