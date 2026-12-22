@@ -1,45 +1,101 @@
-import { CheckCircle2, LogOut, RotateCcw, ArrowRight } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, LogOut, RotateCcw, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { apiRequest, SessionWord } from '../api/client'
+import { apiRequest, MemoryStage, SessionWord } from '../api/client'
 
 interface SingleAnswerResult {
   record_id: number
   cc: number
   ic: number
+  memory_stage: MemoryStage
+  retention: number
+  interval_days: number
+  next_review_at: string
+}
+
+interface SessionMistakeEntry {
+  word: SessionWord
+  wrongCount: number
+  recovered: boolean
+}
+
+interface QueueItem {
+  word: SessionWord
+  isRecheck: boolean
+}
+
+const UNKNOWN_CHOICE = '__UNKNOWN__'
+
+function stageMeta(stage: MemoryStage) {
+  switch (stage) {
+    case 'learning':
+      return { label: '学习中', cls: 'badge-red' }
+    case 'reviewing':
+      return { label: '巩固中', cls: 'badge-blue' }
+    case 'mastered':
+      return { label: '已掌握', cls: 'badge-green' }
+    default:
+      return { label: '新词', cls: 'badge-gray' }
+  }
+}
+
+function formatInterval(days: number) {
+  if (!days || days <= 0) return '稍后复习'
+  if (days < 1 / 24) {
+    return `${Math.max(1, Math.round(days * 1440))} 分钟后复习`
+  }
+  if (days < 1) {
+    return `${Math.max(1, Math.round(days * 24))} 小时后复习`
+  }
+  return `${Math.round(days * 10) / 10} 天后复习`
 }
 
 export function StudyPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
-  const modeParam = searchParams.get('mode') || 'all'
+  const modeParam = searchParams.get('mode') || 'smart'
   const [rangeLabel, setRangeLabel] = useState('')
-  const [words, setWords] = useState<SessionWord[]>([])
+  const [queue, setQueue] = useState<QueueItem[]>([])
   const [idx, setIdx] = useState(0)
   const [selectedWrong, setSelectedWrong] = useState<string | null>(null)
+  const [lastFeedback, setLastFeedback] = useState<string>('')
   const [recordId, setRecordId] = useState(0)
-  const [answeredCount, setAnsweredCount] = useState(0)
+  const [correctCount, setCorrectCount] = useState(0)
+  const [wrongCount, setWrongCount] = useState(0)
   const [saving, setSaving] = useState(false)
   const [exhausted, setExhausted] = useState(false)
+  const [isRecheckRound, setIsRecheckRound] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [sessionMistakes, setSessionMistakes] = useState<Record<number, SessionMistakeEntry>>({})
+  const [showMistakeDrawer, setShowMistakeDrawer] = useState(false)
+
+  const answeredCount = correctCount + wrongCount
+  const mistakeList = Object.values(sessionMistakes)
+  const unrecoveredMistakes = mistakeList.filter((m) => !m.recovered)
+  const recoveredCount = mistakeList.filter((m) => m.recovered).length
 
   const fetchBatch = useCallback(async (targetMode: string, resetStats: boolean) => {
     if (resetStats) {
       setLoading(true)
       setRecordId(0)
-      setAnsweredCount(0)
+      setCorrectCount(0)
+      setWrongCount(0)
       setExhausted(false)
+      setIsRecheckRound(false)
+      setSessionMistakes({})
+      setShowMistakeDrawer(false)
     }
     setError('')
     setSelectedWrong(null)
-    const batchSize = targetMode === 'all' ? 20 : 50
+    setLastFeedback('')
+    const batchSize = targetMode === 'all' || targetMode === 'smart' ? 20 : 50
     const res = await apiRequest<{ range: string; words: SessionWord[] }>(
       `/api/study/session?mode=${encodeURIComponent(targetMode)}&limit=${batchSize}`,
     )
     if (res.ok && res.data) {
       setRangeLabel(res.data.range)
-      setWords(res.data.words)
+      setQueue(res.data.words.map((w) => ({ word: w, isRecheck: false })))
       setIdx(0)
     } else {
       setError(res.error || '无法加载练习词单')
@@ -51,25 +107,43 @@ export function StudyPage() {
     void fetchBatch(modeParam, true)
   }, [fetchBatch, modeParam])
 
-  const current = words[idx]
+  const currentItem = queue[idx]
+  const current = currentItem?.word
+
+  const startRecheckRound = useCallback(
+    (onlyUnrecovered = false) => {
+      const target = onlyUnrecovered ? unrecoveredMistakes : mistakeList
+      if (!target.length) return
+      setShowMistakeDrawer(false)
+      setExhausted(false)
+      setSelectedWrong(null)
+      setLastFeedback('')
+      setIsRecheckRound(true)
+      setQueue(target.map((m) => ({ word: m.word, isRecheck: true })))
+      setIdx(0)
+    },
+    [mistakeList, unrecoveredMistakes],
+  )
 
   const nextWord = useCallback(async () => {
     setSelectedWrong(null)
-    if (idx + 1 < words.length) {
+    setLastFeedback('')
+    if (idx + 1 < queue.length) {
       setIdx(idx + 1)
       return
     }
-    if (modeParam === 'all') {
+    if (!isRecheckRound && (modeParam === 'all' || modeParam === 'smart') && unrecoveredMistakes.length === 0) {
       await fetchBatch(modeParam, false)
       return
     }
     setExhausted(true)
-  }, [fetchBatch, idx, modeParam, words.length])
+  }, [fetchBatch, idx, isRecheckRound, modeParam, queue.length, unrecoveredMistakes.length])
 
   const chooseOption = useCallback(
     async (opt: string) => {
       if (!current || selectedWrong !== null || saving) return
-      const correct = opt === current.trans
+      const isUnknown = opt === UNKNOWN_CHOICE
+      const correct = !isUnknown && opt === current.trans
       setSaving(true)
 
       if (!correct) {
@@ -80,7 +154,7 @@ export function StudyPage() {
         method: 'POST',
         body: JSON.stringify({
           record_id: recordId,
-          range: rangeLabel || '词库练习',
+          range: isRecheckRound ? `${rangeLabel || '练习'} · 错题复查` : rangeLabel || '智能遗忘曲线复习',
           wid: current.id,
           correct,
         }),
@@ -89,30 +163,70 @@ export function StudyPage() {
 
       if (res.ok && res.data) {
         setRecordId(res.data.record_id)
-        setAnsweredCount(res.data.cc + res.data.ic)
+        setCorrectCount(res.data.cc)
+        setWrongCount(res.data.ic)
       } else {
         setError(res.error || '保存答题进度失败')
         if (correct) return
       }
 
-      // Only pause and show feedback when wrong; auto-advance on correct
       if (correct) {
+        // If this word was previously missed in this session, mark it as recovered!
+        setSessionMistakes((prev) => {
+          if (!prev[current.id]) return prev
+          return {
+            ...prev,
+            [current.id]: { ...prev[current.id], recovered: true },
+          }
+        })
         await nextWord()
+      } else {
+        const scheduleTip = res.ok && res.data ? formatInterval(res.data.interval_days) : '稍后复查'
+        setLastFeedback(
+          isUnknown
+            ? `已标记不认识，记入错题本（${scheduleTip}），稍后将在本轮复查`
+            : `答错了，已记入错题本（${scheduleTip}），稍后将在本轮复查`,
+        )
+
+        setSessionMistakes((prev) => {
+          const existing = prev[current.id]
+          return {
+            ...prev,
+            [current.id]: {
+              word: current,
+              wrongCount: existing ? existing.wrongCount + 1 : 1,
+              recovered: false,
+            },
+          }
+        })
+
+        // Queue this missed word 2-3 cards later for in-session re-check (avoid duplicate pending recheck right after).
+        setQueue((prev) => {
+          const alreadyPending = prev.slice(idx + 1).some((q) => q.word.id === current.id)
+          if (alreadyPending) return prev
+          const copy = [...prev]
+          const insertPos = Math.min(idx + 3, copy.length)
+          copy.splice(insertPos, 0, { word: current, isRecheck: true })
+          return copy
+        })
       }
     },
-    [current, nextWord, rangeLabel, recordId, saving, selectedWrong],
+    [current, idx, isRecheckRound, nextWord, rangeLabel, recordId, saving, selectedWrong],
   )
 
-  // Keyboard shortcuts: 1-4 to pick option, Enter/Space to continue after wrong answer
+  // Keyboard shortcuts: 1-4 to pick option, E/5 for "我不认识", Enter/Space to continue after wrong answer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (exhausted || loading || !current) return
+      if (exhausted || loading || !current || showMistakeDrawer) return
       if (selectedWrong === null && ['1', '2', '3', '4'].includes(e.key)) {
         const optionIdx = Number(e.key) - 1
         if (current.options[optionIdx]) {
           e.preventDefault()
           void chooseOption(current.options[optionIdx])
         }
+      } else if (selectedWrong === null && (e.key === 'e' || e.key === 'E' || e.key === '5')) {
+        e.preventDefault()
+        void chooseOption(UNKNOWN_CHOICE)
       } else if (selectedWrong !== null && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault()
         void nextWord()
@@ -120,56 +234,183 @@ export function StudyPage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [chooseOption, current, exhausted, loading, nextWord, selectedWrong])
+  }, [chooseOption, current, exhausted, loading, nextWord, selectedWrong, showMistakeDrawer])
 
   const changeMode = (m: string) => {
     setSearchParams({ mode: m })
   }
+
+  const handleExit = () => {
+    if (!exhausted && mistakeList.length > 0 && answeredCount > 0) {
+      setExhausted(true)
+      return
+    }
+    navigate('/')
+  }
+
+  const meta = current ? stageMeta(current.memory_stage) : null
 
   return (
     <div>
       <div className="page-header">
         <div>
           <h1 className="page-title">背单词</h1>
-          <p className="page-subtitle">答对自动进入下一词，答错停留提示并记入错题本</p>
+          <p className="page-subtitle">智能遗忘曲线调度复习 · 答错自动在本轮加入错题复查</p>
         </div>
         <div className="toolbar" style={{ marginBottom: 0 }}>
+          {mistakeList.length > 0 && !exhausted && (
+            <button
+              className="btn btn-outline"
+              style={{ color: 'var(--danger)', borderColor: 'rgba(220, 38, 38, 0.35)' }}
+              onClick={() => setShowMistakeDrawer(true)}
+            >
+              <AlertCircle size={15} />
+              本轮错题 {mistakeList.length}
+            </button>
+          )}
           <select
             className="select"
             style={{ width: 'auto' }}
             value={modeParam}
             onChange={(e) => changeMode(e.target.value)}
           >
-            <option value="all">词库练习</option>
+            <option value="smart">智能遗忘曲线复习</option>
+            <option value="spotcheck">抽查已背会单词</option>
+            <option value="all">随机词库练习</option>
             <option value="assigned">老师分配词汇</option>
             <option value="mistakes">错题本复习</option>
             {modeParam.startsWith('assignment:') && <option value={modeParam}>当前指定任务</option>}
           </select>
-          <button className="btn btn-outline" onClick={() => navigate('/')}>
+          <button className="btn btn-outline" onClick={handleExit}>
             <LogOut size={15} />
-            结束并返回
+            {!exhausted && mistakeList.length > 0 ? '结束并复查' : '结束并返回'}
           </button>
         </div>
       </div>
 
       {error && <div className="alert alert-error">{error}</div>}
 
+      {showMistakeDrawer && (
+        <div className="card" style={{ marginBottom: 18 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <h3 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertCircle size={17} color="var(--danger)" />
+              本轮错题复查清单（{mistakeList.length} 词）
+            </h3>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button className="btn btn-primary btn-sm" onClick={() => startRecheckRound(false)}>
+                立即复查全部错题
+              </button>
+              <button className="btn btn-outline btn-sm" onClick={() => setShowMistakeDrawer(false)}>
+                <X size={14} />
+                收起
+              </button>
+            </div>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>单词</th>
+                  <th>释义</th>
+                  <th>本轮错误</th>
+                  <th>复查状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mistakeList.map((m) => (
+                  <tr key={m.word.id}>
+                    <td style={{ fontWeight: 600 }}>{m.word.word}</td>
+                    <td>{m.word.trans}</td>
+                    <td>
+                      <span className="badge badge-red">{m.wrongCount} 次</span>
+                    </td>
+                    <td>
+                      {m.recovered ? (
+                        <span className="badge badge-green">复查通过</span>
+                      ) : (
+                        <span className="badge badge-gray">待复查</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {loading ? (
-        <div className="card empty-state">正在准备单词...</div>
+        <div className="card empty-state">正在根据遗忘曲线准备单词...</div>
       ) : exhausted ? (
-        <div className="study-card" style={{ textAlign: 'center' }}>
+        <div className="study-card" style={{ textAlign: 'center', maxWidth: 680 }}>
           <CheckCircle2 size={52} color="var(--success)" />
-          <h2 style={{ margin: '14px 0 6px' }}>当前范围已过完一遍</h2>
-          <p style={{ color: 'var(--text-muted)', marginBottom: 24 }}>
-            本次共背 {answeredCount} 词，记录已实时保存
+          <h2 style={{ margin: '14px 0 6px' }}>
+            {isRecheckRound ? '本轮错题复查完成' : '当前范围已过完一遍'}
+          </h2>
+          <p style={{ color: 'var(--text-muted)', marginBottom: 18 }}>
+            本次共作答 {answeredCount} 次 · 答对 {correctCount} · 答错 {wrongCount}
+            {mistakeList.length > 0 ? ` · 本轮错题已复查通过 ${recoveredCount}/${mistakeList.length}` : ''}
           </p>
+
+          {mistakeList.length > 0 && (
+            <div style={{ textAlign: 'left', marginBottom: 22 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, marginBottom: 10 }}>
+                本轮错题复查回顾（{mistakeList.length} 词）
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>单词</th>
+                      <th>词性</th>
+                      <th>释义</th>
+                      <th>错次</th>
+                      <th>状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mistakeList.map((m) => (
+                      <tr key={m.word.id}>
+                        <td style={{ fontWeight: 600 }}>{m.word.word}</td>
+                        <td>{m.word.pos ? <span className="badge badge-blue">{m.word.pos}</span> : '-'}</td>
+                        <td>{m.word.trans}</td>
+                        <td>
+                          <span className="badge badge-red">{m.wrongCount} 次</span>
+                        </td>
+                        <td>
+                          {m.recovered ? (
+                            <span className="badge badge-green">已复查通过</span>
+                          ) : (
+                            <span className="badge badge-red">建议再练</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <button className="btn btn-primary" onClick={() => fetchBatch(modeParam, true)}>
+            {mistakeList.length > 0 && (
+              <button className="btn btn-primary" onClick={() => startRecheckRound(unrecoveredMistakes.length > 0)}>
+                <RotateCcw size={15} />
+                {unrecoveredMistakes.length > 0
+                  ? `复查未通过错题 (${unrecoveredMistakes.length})`
+                  : `再复查本轮错题 (${mistakeList.length})`}
+              </button>
+            )}
+            <button
+              className={mistakeList.length > 0 ? 'btn btn-outline' : 'btn btn-primary'}
+              onClick={() => fetchBatch(modeParam, true)}
+            >
               <RotateCcw size={15} />
-              再过一遍
+              再背一组
             </button>
             <Link to="/mistakes" className="btn btn-outline">
-              查看错题本
+              查看完整错题本
             </Link>
             <Link to="/" className="btn btn-outline">
               返回主页
@@ -179,8 +420,8 @@ export function StudyPage() {
       ) : !current ? (
         <div className="card empty-state">
           <p>当前模式下暂无可练习的单词。</p>
-          <button className="btn btn-primary" onClick={() => changeMode('all')}>
-            切换到词库练习
+          <button className="btn btn-primary" onClick={() => changeMode('smart')}>
+            切换到智能遗忘曲线复习
           </button>
         </div>
       ) : (
@@ -190,13 +431,28 @@ export function StudyPage() {
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
+              gap: 8,
+              flexWrap: 'wrap',
               fontSize: 13,
               color: 'var(--text-muted)',
               marginBottom: 8,
             }}
           >
-            <span>已背 <strong>{answeredCount}</strong> 词</span>
-            <span className="badge badge-gray">实时记录</span>
+            <span>
+              已答 <strong>{answeredCount}</strong> 次 · 进度 <strong>{Math.min(idx + 1, queue.length)}</strong>/{queue.length}
+            </span>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              {currentItem.isRecheck && <span className="badge badge-red">本轮错题复查</span>}
+              {!currentItem.isRecheck && current.is_spot_check && (
+                <span className="badge badge-green">抽查巩固</span>
+              )}
+              {meta && (
+                <span className={`badge ${meta.cls}`}>
+                  {meta.label}
+                  {current.memory_stage !== 'new' ? ` · 保持率 ${current.retention}%` : ''}
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="study-word">{current.word}</div>
@@ -225,10 +481,29 @@ export function StudyPage() {
             })}
           </div>
 
+          <button
+            className={`option-btn${selectedWrong === UNKNOWN_CHOICE ? ' wrong' : ''}`}
+            style={{ width: '100%', marginTop: 10, justifyContent: 'center', borderStyle: 'dashed' }}
+            disabled={selectedWrong !== null || saving}
+            onClick={() => void chooseOption(UNKNOWN_CHOICE)}
+          >
+            <span className="option-key">E</span>
+            <span>我不认识（直接查看释义，不瞎猜）</span>
+          </button>
+
           {selectedWrong !== null && (
-            <div style={{ marginTop: 22, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--danger)' }}>
-                答错了，已记入错题本
+            <div
+              style={{
+                marginTop: 22,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--danger)' }}>
+                {lastFeedback || '答错了，已记入错题本'}
               </span>
               <button className="btn btn-primary" onClick={() => void nextWord()}>
                 下一词

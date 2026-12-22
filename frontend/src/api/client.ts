@@ -53,14 +53,49 @@ export interface RecordSummary {
   created_at: string
 }
 
+export type MemoryStage = 'new' | 'learning' | 'reviewing' | 'mastered'
+
 export interface StudentOverview {
   total_words: number
   mistake_count: number
+  due_count: number
   total_correct: number
   total_wrong: number
   session_count: number
+  avg_retention: number
   assignments: StudentAssignment[]
   recent_records: RecordSummary[]
+}
+
+export interface CurvePoint {
+  day_offset: number
+  label: string
+  due_count: number
+  avg_retention: number
+}
+
+export interface DueWordItem {
+  wid: number
+  word: string
+  trans: string
+  pos: string
+  memory_stage: MemoryStage
+  retention: number
+  interval_days: number
+  lapses: number
+  next_review_at: string
+  is_overdue: boolean
+}
+
+export interface ForgettingCurveSummary {
+  due_count: number
+  new_count: number
+  learning_count: number
+  reviewing_count: number
+  mastered_count: number
+  avg_retention: number
+  curve_points: CurvePoint[]
+  due_words: DueWordItem[]
 }
 
 export interface SessionWord {
@@ -70,6 +105,13 @@ export interface SessionWord {
   pos: string
   options: string[]
   mistake_times: number
+  memory_stage: MemoryStage
+  retention: number
+  interval_days: number
+  next_review_at: string
+  reps: number
+  lapses: number
+  is_spot_check?: boolean
 }
 
 export interface MistakeItem {
@@ -81,6 +123,11 @@ export interface MistakeItem {
   times: number
   created_at: string
   updated_at: string
+  memory_stage: MemoryStage
+  retention: number
+  interval_days: number
+  next_review_at: string
+  is_due: boolean
 }
 
 export interface StudentProgress {

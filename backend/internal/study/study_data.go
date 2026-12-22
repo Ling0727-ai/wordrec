@@ -7,6 +7,13 @@ type SessionWord struct {
 	POS          string   `json:"pos"`
 	Options      []string `json:"options"`
 	MistakeTimes int      `json:"mistake_times"`
+	MemoryStage  string   `json:"memory_stage"`
+	Retention    int      `json:"retention"`
+	IntervalDays float64  `json:"interval_days"`
+	NextReviewAt string   `json:"next_review_at"`
+	Reps         int      `json:"reps"`
+	Lapses       int      `json:"lapses"`
+	IsSpotCheck  bool     `json:"is_spot_check"`
 }
 
 type SessionResult struct {
@@ -32,9 +39,13 @@ type SingleAnswerRequest struct {
 }
 
 type SingleAnswerResult struct {
-	RecordID int64 `json:"record_id"`
-	CC       int   `json:"cc"`
-	IC       int   `json:"ic"`
+	RecordID     int64   `json:"record_id"`
+	CC           int     `json:"cc"`
+	IC           int     `json:"ic"`
+	MemoryStage  string  `json:"memory_stage"`
+	Retention    int     `json:"retention"`
+	IntervalDays float64 `json:"interval_days"`
+	NextReviewAt string  `json:"next_review_at"`
 }
 
 type RecordSummary struct {
@@ -46,14 +57,19 @@ type RecordSummary struct {
 }
 
 type MistakeItem struct {
-	ID        int64  `json:"id"`
-	WID       int64  `json:"wid"`
-	Word      string `json:"word"`
-	Trans     string `json:"trans"`
-	POS       string `json:"pos"`
-	Times     int    `json:"times"`
-	CreatedAt string `json:"created_at"`
-	UpdatedAt string `json:"updated_at"`
+	ID           int64   `json:"id"`
+	WID          int64   `json:"wid"`
+	Word         string  `json:"word"`
+	Trans        string  `json:"trans"`
+	POS          string  `json:"pos"`
+	Times        int     `json:"times"`
+	CreatedAt    string  `json:"created_at"`
+	UpdatedAt    string  `json:"updated_at"`
+	MemoryStage  string  `json:"memory_stage"`
+	Retention    int     `json:"retention"`
+	IntervalDays float64 `json:"interval_days"`
+	NextReviewAt string  `json:"next_review_at"`
+	IsDue        bool    `json:"is_due"`
 }
 
 type StudentAssignment struct {
@@ -68,9 +84,42 @@ type StudentAssignment struct {
 type StudentOverview struct {
 	TotalWords    int                 `json:"total_words"`
 	MistakeCount  int                 `json:"mistake_count"`
+	DueCount      int                 `json:"due_count"`
 	TotalCorrect  int                 `json:"total_correct"`
 	TotalWrong    int                 `json:"total_wrong"`
 	SessionCount  int                 `json:"session_count"`
+	AvgRetention  int                 `json:"avg_retention"`
 	Assignments   []StudentAssignment `json:"assignments"`
 	RecentRecords []RecordSummary     `json:"recent_records"`
+}
+
+type CurvePoint struct {
+	DayOffset    int    `json:"day_offset"`
+	Label        string `json:"label"`
+	DueCount     int    `json:"due_count"`
+	AvgRetention int    `json:"avg_retention"`
+}
+
+type DueWordItem struct {
+	WID          int64   `json:"wid"`
+	Word         string  `json:"word"`
+	Trans        string  `json:"trans"`
+	POS          string  `json:"pos"`
+	MemoryStage  string  `json:"memory_stage"`
+	Retention    int     `json:"retention"`
+	IntervalDays float64 `json:"interval_days"`
+	Lapses       int     `json:"lapses"`
+	NextReviewAt string  `json:"next_review_at"`
+	IsOverdue    bool    `json:"is_overdue"`
+}
+
+type ForgettingCurveSummary struct {
+	DueCount       int           `json:"due_count"`
+	NewCount       int           `json:"new_count"`
+	LearningCount  int           `json:"learning_count"`
+	ReviewingCount int           `json:"reviewing_count"`
+	MasteredCount  int           `json:"mastered_count"`
+	AvgRetention   int           `json:"avg_retention"`
+	CurvePoints    []CurvePoint  `json:"curve_points"`
+	DueWords       []DueWordItem `json:"due_words"`
 }

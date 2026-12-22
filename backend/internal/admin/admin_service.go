@@ -182,6 +182,9 @@ func (s *Service) ResetUserRecords(targetID int64) error {
 	if _, err := tx.Exec(`DELETE FROM mistake_book WHERE uid = ?`, targetID); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`DELETE FROM word_memory WHERE uid = ?`, targetID); err != nil {
+		return err
+	}
 	return tx.Commit()
 }
 

@@ -27,6 +27,16 @@ func (h *Handler) Overview(c *gin.Context) {
 	httpx.OK(c, ov)
 }
 
+func (h *Handler) ForgettingCurve(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	fc, err := h.svc.ForgettingCurve(u.ID)
+	if err != nil {
+		httpx.InternalError(c, "获取遗忘曲线失败")
+		return
+	}
+	httpx.OK(c, fc)
+}
+
 func (h *Handler) Session(c *gin.Context) {
 	u, _ := auth.CurrentUser(c)
 	mode := c.DefaultQuery("mode", "all")

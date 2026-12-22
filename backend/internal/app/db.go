@@ -140,12 +140,29 @@ CREATE TABLE IF NOT EXISTS login_logs (
 	created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS word_memory (
+	uid INTEGER NOT NULL,
+	wid INTEGER NOT NULL,
+	reps INTEGER NOT NULL DEFAULT 0,
+	interval_days REAL NOT NULL DEFAULT 0,
+	ease REAL NOT NULL DEFAULT 2.5,
+	lapses INTEGER NOT NULL DEFAULT 0,
+	stability REAL NOT NULL DEFAULT 0.5,
+	last_result INTEGER NOT NULL DEFAULT 0,
+	last_review_at TEXT NOT NULL,
+	next_review_at TEXT NOT NULL,
+	PRIMARY KEY (uid, wid),
+	FOREIGN KEY (uid) REFERENCES users(id) ON DELETE CASCADE,
+	FOREIGN KEY (wid) REFERENCES words(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_study_records_uid ON study_records(uid);
 CREATE INDEX IF NOT EXISTS idx_mistake_book_uid ON mistake_book(uid);
 CREATE INDEX IF NOT EXISTS idx_words_pos ON words(pos);
 CREATE INDEX IF NOT EXISTS idx_invite_codes_code ON invite_codes(code);
 CREATE INDEX IF NOT EXISTS idx_assignments_student ON assignments(student_id);
 CREATE INDEX IF NOT EXISTS idx_login_logs_created ON login_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_word_memory_due ON word_memory(uid, next_review_at);
 `
 	_, err := db.Exec(schema)
 	return err

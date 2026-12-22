@@ -58,6 +58,7 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 			studyGroup := authed.Group("/study")
 			{
 				studyGroup.GET("/overview", studyH.Overview)
+				studyGroup.GET("/forgetting-curve", studyH.ForgettingCurve)
 				studyGroup.GET("/session", studyH.Session)
 				studyGroup.POST("/answer", studyH.RecordAnswer)
 				studyGroup.POST("/submit", studyH.Submit)
