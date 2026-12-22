@@ -1,9 +1,10 @@
-import { Activity, RotateCcw, Shield, UserPlus, X } from 'lucide-react'
+import { Activity, Bell, RotateCcw, Shield, UserPlus, X } from 'lucide-react'
 import { FormEvent, useEffect, useState } from 'react'
 import { AdminSummary, apiRequest, LoginLogRow, Role, User } from '../api/client'
+import { WebhookPanel } from '../components/WebhookPanel'
 
 export function AdminPage() {
-  const [tab, setTab] = useState<'users' | 'logs'>('users')
+  const [tab, setTab] = useState<'users' | 'logs' | 'webhooks'>('users')
   const [summary, setSummary] = useState<AdminSummary | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [logs, setLogs] = useState<LoginLogRow[]>([])
@@ -153,6 +154,10 @@ export function AdminPage() {
           <Activity size={14} style={{ marginRight: 5, verticalAlign: '-2px' }} />
           登录监控
         </button>
+        <button className={`tab-btn ${tab === 'webhooks' ? 'active' : ''}`} onClick={() => setTab('webhooks')}>
+          <Bell size={14} style={{ marginRight: 5, verticalAlign: '-2px' }} />
+          Webhook / Telegram
+        </button>
       </div>
 
       {err && <div className="alert alert-error">{err}</div>}
@@ -164,19 +169,19 @@ export function AdminPage() {
             <div className="card" style={{ marginBottom: 16 }}>
               <h3 style={{ margin: '0 0 14px', fontSize: 16 }}>创建新用户（无需邀请码）</h3>
               <form onSubmit={createUser}>
-                <div className="grid-4" style={{ alignItems: 'end' }}>
+                <div className="grid-2" style={{ gap: 12 }}>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label>账号名</label>
+                    <label>登录账号</label>
                     <input
                       className="input"
                       value={newUsername}
                       onChange={(e) => setNewUsername(e.target.value)}
-                      placeholder="3-32 位字符"
+                      placeholder="3-32 位字符，如 teacher1"
                       required
                     />
                   </div>
                   <div className="field" style={{ marginBottom: 0 }}>
-                    <label>用户名（昵称）</label>
+                    <label>显示姓名</label>
                     <input
                       className="input"
                       value={newName}
@@ -223,62 +228,67 @@ export function AdminPage() {
           )}
 
           <div className="card">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ID</th>
-                  <th>账号 / 用户名</th>
-                  <th>权限角色</th>
-                  <th>状态</th>
-                  <th>操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((u) => (
-                  <tr key={u.id}>
-                    <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{u.id}</td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{u.name}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>@{u.username}</div>
-                    </td>
-                    <td>
-                      <select
-                        className="select"
-                        style={{ minWidth: 170, width: 'auto', padding: '6px 10px' }}
-                        value={u.role}
-                        onChange={(e) => updateRole(u.id, e.target.value as Role)}
-                      >
-                        <option value="user">学生 (user)</option>
-                        <option value="mini-admin">老师 (mini-admin)</option>
-                        <option value="admin">管理员 (admin)</option>
-                      </select>
-                    </td>
-                    <td>
-                      {u.is_active ? (
-                        <span className="badge badge-green">正常</span>
-                      ) : (
-                        <span className="badge badge-red">已禁用</span>
-                      )}
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button className="btn btn-outline btn-sm" onClick={() => toggleStatus(u)}>
-                          {u.is_active ? '禁用' : '启用'}
-                        </button>
-                        <button className="btn btn-danger btn-sm" onClick={() => resetRecords(u)}>
-                          <RotateCcw size={13} />
-                          重置答题记录
-                        </button>
-                      </div>
-                    </td>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>账号 / 用户名</th>
+                    <th>权限角色</th>
+                    <th>状态</th>
+                    <th>操作</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={u.id}>
+                      <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{u.id}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{u.name}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>@{u.username}</div>
+                      </td>
+                      <td>
+                        <select
+                          className="select"
+                          style={{ minWidth: 170, width: 'auto', padding: '6px 10px' }}
+                          value={u.role}
+                          onChange={(e) => updateRole(u.id, e.target.value as Role)}
+                        >
+                          <option value="user">学生 (user)</option>
+                          <option value="mini-admin">老师 (mini-admin)</option>
+                          <option value="admin">管理员 (admin)</option>
+                        </select>
+                      </td>
+                      <td>
+                        {u.is_active ? (
+                          <span className="badge badge-green">正常</span>
+                        ) : (
+                          <span className="badge badge-red">已禁用</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <button className="btn btn-outline btn-sm" onClick={() => toggleStatus(u)}>
+                            {u.is_active ? '禁用' : '启用'}
+                          </button>
+                          <button className="btn btn-danger btn-sm" onClick={() => resetRecords(u)}>
+                            <RotateCcw size={13} />
+                            重置答题记录
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
+      ) : tab === 'webhooks' ? (
+        <WebhookPanel
+          apiBase="/api/admin/webhooks"
+          description="管理全站及各老师配置的 Telegram Bot / HTTP Webhook 通知通道。"
+        />
       ) : (
         <div className="card">
           <div className="table-wrap">

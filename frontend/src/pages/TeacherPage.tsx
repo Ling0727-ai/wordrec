@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight, Copy, KeyRound, Search, Send, Shuffle, Trash2, Upload, Users, X } from 'lucide-react'
+import { Bell, Check, ChevronLeft, ChevronRight, Copy, KeyRound, Pencil, Search, Send, Shuffle, Trash2, Upload, Users, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   apiRequest,
@@ -11,8 +11,9 @@ import {
   Word,
   WordListResult,
 } from '../api/client'
+import { WebhookPanel } from '../components/WebhookPanel'
 
-type Tab = 'students' | 'import' | 'assign' | 'invites'
+type Tab = 'students' | 'import' | 'assign' | 'invites' | 'notify'
 
 export function TeacherPage() {
   const [tab, setTab] = useState<Tab>('students')
@@ -23,6 +24,9 @@ export function TeacherPage() {
   const [invites, setInvites] = useState<InviteCodeItem[]>([])
   const [inviteCount, setInviteCount] = useState(5)
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([])
+  const [editingAssignmentId, setEditingAssignmentId] = useState<number | null>(null)
+  const [editAssignTitle, setEditAssignTitle] = useState('')
+  const [editAssignDue, setEditAssignDue] = useState('')
   const [autoTasks, setAutoTasks] = useState<AutoDailyTaskItem[]>([])
   const [autoTitlePrefix, setAutoTitlePrefix] = useState('每日背诵任务')
   const [autoWordCount, setAutoWordCount] = useState(20)
@@ -353,6 +357,41 @@ export function TeacherPage() {
     }
   }
 
+  const startEditAssignment = (a: AssignmentSummary) => {
+    setEditingAssignmentId(a.id)
+    setEditAssignTitle(a.title)
+    setEditAssignDue(a.due_date || '')
+  }
+
+  const saveEditAssignment = async (id: number) => {
+    setErr('')
+    setMsg('')
+    const res = await apiRequest(`/api/teacher/assignments/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: editAssignTitle, due_date: editAssignDue }),
+    })
+    if (res.ok) {
+      setMsg('任务已更新')
+      setEditingAssignmentId(null)
+      void loadAssignments()
+    } else {
+      setErr(res.error || '更新任务失败')
+    }
+  }
+
+  const deleteAssignment = async (id: number) => {
+    if (!window.confirm('确定删除该任务吗？学生端任务列表也会同步移除。')) return
+    setErr('')
+    setMsg('')
+    const res = await apiRequest(`/api/teacher/assignments/${id}`, { method: 'DELETE' })
+    if (res.ok) {
+      setMsg('任务已删除')
+      setAssignments((prev) => prev.filter((a) => a.id !== id))
+    } else {
+      setErr(res.error || '删除任务失败')
+    }
+  }
+
   const handleCreateAssignment = async () => {
     setErr('')
     setMsg('')
@@ -432,6 +471,17 @@ export function TeacherPage() {
         >
           <KeyRound size={14} />
           邀请码管理
+        </button>
+        <button
+          className={`tab-btn ${tab === 'notify' ? 'active' : ''}`}
+          onClick={() => {
+            setTab('notify')
+            setMsg('')
+            setErr('')
+          }}
+        >
+          <Bell size={14} />
+          通知 Bot
         </button>
       </div>
 
@@ -1327,17 +1377,87 @@ export function TeacherPage() {
                       <th>学生</th>
                       <th>词数</th>
                       <th>截止</th>
+                      <th>操作</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {assignments.map((a) => (
-                      <tr key={a.id}>
-                        <td style={{ fontWeight: 600 }}>{a.title}</td>
-                        <td>{a.student_name}</td>
-                        <td>{a.word_count}</td>
-                        <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{a.due_date || '-'}</td>
-                      </tr>
-                    ))}
+                    {assignments.map((a) => {
+                      const isEditing = editingAssignmentId === a.id
+                      return (
+                        <tr key={a.id}>
+                          <td style={{ fontWeight: 600 }}>
+                            {isEditing ? (
+                              <input
+                                className="input"
+                                style={{ minWidth: 160, padding: '5px 8px', fontSize: 13 }}
+                                value={editAssignTitle}
+                                onChange={(e) => setEditAssignTitle(e.target.value)}
+                              />
+                            ) : (
+                              a.title
+                            )}
+                          </td>
+                          <td>{a.student_name}</td>
+                          <td>{a.word_count}</td>
+                          <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            {isEditing ? (
+                              <input
+                                className="input"
+                                type="date"
+                                style={{ width: 145, padding: '5px 8px', fontSize: 12.5 }}
+                                value={editAssignDue}
+                                onChange={(e) => setEditAssignDue(e.target.value)}
+                              />
+                            ) : (
+                              a.due_date || '-'
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ display: 'flex', gap: 6 }}>
+                              {isEditing ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary btn-sm"
+                                    onClick={() => void saveEditAssignment(a.id)}
+                                  >
+                                    保存
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    onClick={() => setEditingAssignmentId(null)}
+                                  >
+                                    取消
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    onClick={() => startEditAssignment(a)}
+                                    title="编辑任务标题或截止日期"
+                                  >
+                                    <Pencil size={13} />
+                                    编辑
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
+                                    style={{ color: 'var(--danger)' }}
+                                    onClick={() => void deleteAssignment(a.id)}
+                                    title="删除任务"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -1414,6 +1534,12 @@ export function TeacherPage() {
             </div>
           )}
         </div>
+      )}
+      {tab === 'notify' && (
+        <WebhookPanel
+          apiBase="/api/teacher/webhooks"
+          description="自行配置你的 Telegram Bot（@BotFather 创建机器人获取 Token 与 Chat ID）或通用 HTTP Webhook；仅接收你自己下发的任务、每日自动任务与邀请码通知。"
+        />
       )}
     </div>
   )

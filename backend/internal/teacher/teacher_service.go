@@ -15,11 +15,17 @@ import (
 const inviteTTLHours = 12
 
 type Service struct {
-	db *sql.DB
+	db       *sql.DB
+	onNotify func(ownerID int64, event, title, message string, data map[string]any)
 }
 
 func NewService(db *sql.DB) *Service {
 	return &Service{db: db}
+}
+
+// SetNotifyHook registers an optional callback for dispatching webhook/Telegram notifications.
+func (s *Service) SetNotifyHook(fn func(ownerID int64, event, title, message string, data map[string]any)) {
+	s.onNotify = fn
 }
 
 func (s *Service) ListStudentsProgress() ([]StudentProgress, error) {
@@ -199,6 +205,15 @@ func (s *Service) GenerateInvites(creatorID int64, count int) ([]InviteCodeItem,
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if s.onNotify != nil {
+		s.onNotify(
+			creatorID,
+			"invite_generated",
+			"批量邀请码已生成",
+			fmt.Sprintf("已生成 %d 个新邀请码（12 小时有效）", len(created)),
+			map[string]any{"count": len(created), "expires_at": expiresAt},
+		)
+	}
 	return created, nil
 }
 
@@ -305,6 +320,23 @@ func (s *Service) CreateAssignment(teacherID int64, req CreateAssignmentRequest)
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	if s.onNotify != nil {
+		names := make([]string, 0, len(created))
+		for _, a := range created {
+			names = append(names, a.StudentName)
+		}
+		dueText := due
+		if dueText == "" {
+			dueText = "不限"
+		}
+		s.onNotify(
+			teacherID,
+			"assignment_created",
+			"新背诵任务已下发",
+			fmt.Sprintf("任务「%s」已下发给 %s（%d 词，截止：%s）", title, strings.Join(names, "、"), len(req.WordIDs), dueText),
+			map[string]any{"title": title, "student_count": len(created), "word_count": len(req.WordIDs), "due_date": due},
+		)
+	}
 	return created, nil
 }
 
@@ -336,6 +368,45 @@ func (s *Service) ListAssignments(teacherID int64, isAdmin bool) ([]AssignmentSu
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+func (s *Service) UpdateAssignment(teacherID int64, isAdmin bool, id int64, req UpdateAssignmentRequest) error {
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		return errors.New("任务标题不能为空")
+	}
+	due := strings.TrimSpace(req.DueDate)
+	var res sql.Result
+	var err error
+	if isAdmin {
+		res, err = s.db.Exec(`UPDATE assignments SET title = ?, due_date = ? WHERE id = ?`, title, due, id)
+	} else {
+		res, err = s.db.Exec(`UPDATE assignments SET title = ?, due_date = ? WHERE id = ? AND teacher_id = ?`, title, due, id, teacherID)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("任务不存在或无权限")
+	}
+	return nil
+}
+
+func (s *Service) DeleteAssignment(teacherID int64, isAdmin bool, id int64) error {
+	var res sql.Result
+	var err error
+	if isAdmin {
+		res, err = s.db.Exec(`DELETE FROM assignments WHERE id = ?`, id)
+	} else {
+		res, err = s.db.Exec(`DELETE FROM assignments WHERE id = ? AND teacher_id = ?`, id, teacherID)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("任务不存在或无权限")
+	}
+	return nil
 }
 
 func validateTimezone(tz string) (*time.Location, string, error) {
@@ -432,6 +503,15 @@ func (s *Service) generateDailyTaskFromRule(
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
+	}
+	if len(wids) > 0 && s.onNotify != nil {
+		s.onNotify(
+			teacherID,
+			"daily_task_generated",
+			"自动每日任务已生成",
+			fmt.Sprintf("已按时区 %s 生成任务「%s (%s)」，共 %d 词", timezone, titlePrefix, todayLocal, len(wids)),
+			map[string]any{"student_id": studentID, "title": fmt.Sprintf("%s (%s)", titlePrefix, todayLocal), "word_count": len(wids), "timezone": timezone},
+		)
 	}
 	return len(wids) > 0, nil
 }

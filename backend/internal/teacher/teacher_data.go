@@ -32,6 +32,11 @@ type CreateAssignmentRequest struct {
 	WordIDs    []int64 `json:"word_ids"`
 }
 
+type UpdateAssignmentRequest struct {
+	Title   string `json:"title"`
+	DueDate string `json:"due_date"`
+}
+
 type AssignmentSummary struct {
 	ID          int64  `json:"id"`
 	Title       string `json:"title"`

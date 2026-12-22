@@ -226,6 +226,19 @@ export interface AdminSummary {
   failed_logins_24h: number
 }
 
+export interface WebhookConfig {
+  id: number
+  name: string
+  channel: 'telegram' | 'generic'
+  url: string
+  bot_token_masked: string
+  chat_id: string
+  events: string[]
+  is_active: boolean
+  created_at: string
+  updated_at: string
+}
+
 const TOKEN_KEY = 'wordrec_token'
 
 export function getToken(): string {

@@ -173,6 +173,20 @@ CREATE TABLE IF NOT EXISTS auto_daily_tasks (
 	FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS webhook_configs (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	owner_id INTEGER NOT NULL DEFAULT 0,
+	name TEXT NOT NULL,
+	channel TEXT NOT NULL DEFAULT 'telegram' CHECK (channel IN ('telegram', 'generic')),
+	url TEXT NOT NULL DEFAULT '',
+	bot_token TEXT NOT NULL DEFAULT '',
+	chat_id TEXT NOT NULL DEFAULT '',
+	events TEXT NOT NULL DEFAULT 'assignment_created,daily_task_generated,invite_generated',
+	is_active INTEGER NOT NULL DEFAULT 1,
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_study_records_uid ON study_records(uid);
 CREATE INDEX IF NOT EXISTS idx_mistake_book_uid ON mistake_book(uid);
 CREATE INDEX IF NOT EXISTS idx_words_pos ON words(pos);
@@ -181,6 +195,7 @@ CREATE INDEX IF NOT EXISTS idx_assignments_student ON assignments(student_id);
 CREATE INDEX IF NOT EXISTS idx_login_logs_created ON login_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_word_memory_due ON word_memory(uid, next_review_at);
 CREATE INDEX IF NOT EXISTS idx_auto_daily_tasks_student ON auto_daily_tasks(student_id, is_active);
+CREATE INDEX IF NOT EXISTS idx_webhook_configs_owner ON webhook_configs(owner_id, is_active);
 `
 	_, err := db.Exec(schema)
 	return err

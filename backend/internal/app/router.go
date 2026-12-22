@@ -7,6 +7,7 @@ import (
 	"wordrec/common/httpx"
 	"wordrec/internal/admin"
 	"wordrec/internal/auth"
+	"wordrec/internal/notify"
 	"wordrec/internal/study"
 	"wordrec/internal/teacher"
 	"wordrec/internal/words"
@@ -35,6 +36,10 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 
 	adminSvc := admin.NewService(db)
 	adminH := admin.NewHandler(adminSvc)
+
+	notifySvc := notify.NewService(db)
+	notifyH := notify.NewHandler(notifySvc)
+	teacherSvc.SetNotifyHook(notifySvc.DispatchForOwner)
 
 	r.GET("/healthz", func(c *gin.Context) {
 		httpx.OK(c, gin.H{"status": "ok"})
@@ -79,10 +84,17 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/invites", teacherH.ListInvites)
 				teacherGroup.POST("/assignments", teacherH.CreateAssignment)
 				teacherGroup.GET("/assignments", teacherH.ListAssignments)
+				teacherGroup.PATCH("/assignments/:id", teacherH.UpdateAssignment)
+				teacherGroup.DELETE("/assignments/:id", teacherH.DeleteAssignment)
 				teacherGroup.POST("/auto-tasks", teacherH.CreateAutoDailyTasks)
 				teacherGroup.GET("/auto-tasks", teacherH.ListAutoDailyTasks)
 				teacherGroup.PATCH("/auto-tasks/:id", teacherH.ToggleAutoDailyTask)
 				teacherGroup.DELETE("/auto-tasks/:id", teacherH.DeleteAutoDailyTask)
+				teacherGroup.GET("/webhooks", notifyH.List)
+				teacherGroup.POST("/webhooks", notifyH.Create)
+				teacherGroup.PATCH("/webhooks/:id", notifyH.Update)
+				teacherGroup.DELETE("/webhooks/:id", notifyH.Delete)
+				teacherGroup.POST("/webhooks/:id/test", notifyH.Test)
 			}
 
 			// Admin endpoints (strictly NO individual answer details)
@@ -96,6 +108,11 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				adminGroup.PATCH("/users/:id/status", adminH.UpdateStatus)
 				adminGroup.POST("/users/:id/reset-records", adminH.ResetRecords)
 				adminGroup.GET("/login-logs", adminH.LoginLogs)
+				adminGroup.GET("/webhooks", notifyH.List)
+				adminGroup.POST("/webhooks", notifyH.Create)
+				adminGroup.PATCH("/webhooks/:id", notifyH.Update)
+				adminGroup.DELETE("/webhooks/:id", notifyH.Delete)
+				adminGroup.POST("/webhooks/:id/test", notifyH.Test)
 			}
 		}
 	}

@@ -89,6 +89,39 @@ func (h *Handler) ListAssignments(c *gin.Context) {
 	httpx.OK(c, items)
 }
 
+func (h *Handler) UpdateAssignment(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的任务 ID")
+		return
+	}
+	var req UpdateAssignmentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	if err := h.svc.UpdateAssignment(u.ID, u.Role == auth.RoleAdmin, id, req); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Message(c, "任务已更新")
+}
+
+func (h *Handler) DeleteAssignment(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的任务 ID")
+		return
+	}
+	if err := h.svc.DeleteAssignment(u.ID, u.Role == auth.RoleAdmin, id); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Message(c, "任务已删除")
+}
+
 func (h *Handler) CreateAutoDailyTasks(c *gin.Context) {
 	u, _ := auth.CurrentUser(c)
 	var req CreateAutoDailyTaskRequest
