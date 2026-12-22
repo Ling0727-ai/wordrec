@@ -16,9 +16,10 @@ type WordListQuery struct {
 	POS        string
 	Filter     string // "all" | "mistakes" | "assigned" | "clean"
 	Sort       string // "id_asc" | "id_desc" | "word_asc" | "mistakes_desc"
-	Page       int
-	PageSize   int
-	StudentUID int64
+	Page             int
+	PageSize         int
+	StudentUID       int64
+	ExcludeStudiedBy []int64
 }
 
 type WordListResult struct {

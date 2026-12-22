@@ -88,3 +88,61 @@ func (h *Handler) ListAssignments(c *gin.Context) {
 	}
 	httpx.OK(c, items)
 }
+
+func (h *Handler) CreateAutoDailyTasks(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	var req CreateAutoDailyTaskRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	items, err := h.svc.CreateAutoDailyTasks(u.ID, req)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Created(c, items)
+}
+
+func (h *Handler) ListAutoDailyTasks(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	items, err := h.svc.ListAutoDailyTasks(u.ID, u.Role == auth.RoleAdmin)
+	if err != nil {
+		httpx.InternalError(c, "获取自动每日任务失败")
+		return
+	}
+	httpx.OK(c, items)
+}
+
+func (h *Handler) ToggleAutoDailyTask(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的规则 ID")
+		return
+	}
+	var req ToggleAutoDailyTaskRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	if err := h.svc.ToggleAutoDailyTask(u.ID, u.Role == auth.RoleAdmin, id, req.IsActive); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Message(c, "规则状态已更新")
+}
+
+func (h *Handler) DeleteAutoDailyTask(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的规则 ID")
+		return
+	}
+	if err := h.svc.DeleteAutoDailyTask(u.ID, u.Role == auth.RoleAdmin, id); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Message(c, "已删除规则")
+}

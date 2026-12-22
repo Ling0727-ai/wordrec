@@ -24,14 +24,25 @@ func (h *Handler) List(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "30"))
 
+	var excludeStudiedBy []int64
+	if raw := strings.TrimSpace(c.Query("exclude_studied_by")); raw != "" &&
+		(u.Role == auth.RoleMiniAdmin || u.Role == auth.RoleAdmin) {
+		for _, part := range strings.Split(raw, ",") {
+			if id, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && id > 0 {
+				excludeStudiedBy = append(excludeStudiedBy, id)
+			}
+		}
+	}
+
 	res, err := h.svc.List(WordListQuery{
-		Query:      c.Query("q"),
-		POS:        c.Query("pos"),
-		Filter:     c.DefaultQuery("filter", "all"),
-		Sort:       c.DefaultQuery("sort", "id_asc"),
-		Page:       page,
-		PageSize:   pageSize,
-		StudentUID: u.ID,
+		Query:            c.Query("q"),
+		POS:              c.Query("pos"),
+		Filter:           c.DefaultQuery("filter", "all"),
+		Sort:             c.DefaultQuery("sort", "id_asc"),
+		Page:             page,
+		PageSize:         pageSize,
+		StudentUID:       u.ID,
+		ExcludeStudiedBy: excludeStudiedBy,
 	})
 	if err != nil {
 		httpx.InternalError(c, "查询单词失败")

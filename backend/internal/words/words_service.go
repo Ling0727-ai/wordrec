@@ -67,6 +67,23 @@ func (s *Service) List(q WordListQuery) (WordListResult, error) {
 		where = append(where, "a.wid IS NOT NULL")
 	}
 
+	if len(q.ExcludeStudiedBy) > 0 {
+		placeholders := make([]string, 0, len(q.ExcludeStudiedBy))
+		for _, uid := range q.ExcludeStudiedBy {
+			if uid <= 0 {
+				continue
+			}
+			placeholders = append(placeholders, "?")
+			args = append(args, uid)
+		}
+		if len(placeholders) > 0 {
+			where = append(where, fmt.Sprintf(
+				"NOT EXISTS (SELECT 1 FROM word_memory wm WHERE wm.wid = w.id AND wm.uid IN (%s))",
+				strings.Join(placeholders, ","),
+			))
+		}
+	}
+
 	whereSQL := strings.Join(where, " AND ")
 
 	joinSQL := `
@@ -94,6 +111,8 @@ func (s *Service) List(q WordListQuery) (WordListResult, error) {
 		orderSQL = "LOWER(w.word) ASC"
 	case "mistakes_desc":
 		orderSQL = "COALESCE(m.times, 0) DESC, w.id ASC"
+	case "random":
+		orderSQL = "RANDOM()"
 	}
 
 	offset := (q.Page - 1) * q.PageSize

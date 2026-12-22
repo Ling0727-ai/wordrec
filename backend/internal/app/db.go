@@ -156,6 +156,23 @@ CREATE TABLE IF NOT EXISTS word_memory (
 	FOREIGN KEY (wid) REFERENCES words(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS auto_daily_tasks (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	teacher_id INTEGER NOT NULL,
+	student_id INTEGER NOT NULL,
+	title_prefix TEXT NOT NULL,
+	word_count INTEGER NOT NULL DEFAULT 20,
+	pos TEXT NOT NULL DEFAULT '',
+	exclude_studied INTEGER NOT NULL DEFAULT 1,
+	timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+	is_active INTEGER NOT NULL DEFAULT 1,
+	last_generated_date TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	FOREIGN KEY (teacher_id) REFERENCES users(id) ON DELETE CASCADE,
+	FOREIGN KEY (student_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
 CREATE INDEX IF NOT EXISTS idx_study_records_uid ON study_records(uid);
 CREATE INDEX IF NOT EXISTS idx_mistake_book_uid ON mistake_book(uid);
 CREATE INDEX IF NOT EXISTS idx_words_pos ON words(pos);
@@ -163,6 +180,7 @@ CREATE INDEX IF NOT EXISTS idx_invite_codes_code ON invite_codes(code);
 CREATE INDEX IF NOT EXISTS idx_assignments_student ON assignments(student_id);
 CREATE INDEX IF NOT EXISTS idx_login_logs_created ON login_logs(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_word_memory_due ON word_memory(uid, next_review_at);
+CREATE INDEX IF NOT EXISTS idx_auto_daily_tasks_student ON auto_daily_tasks(student_id, is_active);
 `
 	_, err := db.Exec(schema)
 	return err

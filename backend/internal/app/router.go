@@ -31,6 +31,8 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 	teacherSvc := teacher.NewService(db)
 	teacherH := teacher.NewHandler(teacherSvc)
 
+	studySvc.SetOverviewHook(teacherSvc.EnsureDailyTasksForStudent)
+
 	adminSvc := admin.NewService(db)
 	adminH := admin.NewHandler(adminSvc)
 
@@ -77,6 +79,10 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/invites", teacherH.ListInvites)
 				teacherGroup.POST("/assignments", teacherH.CreateAssignment)
 				teacherGroup.GET("/assignments", teacherH.ListAssignments)
+				teacherGroup.POST("/auto-tasks", teacherH.CreateAutoDailyTasks)
+				teacherGroup.GET("/auto-tasks", teacherH.ListAutoDailyTasks)
+				teacherGroup.PATCH("/auto-tasks/:id", teacherH.ToggleAutoDailyTask)
+				teacherGroup.DELETE("/auto-tasks/:id", teacherH.DeleteAutoDailyTask)
 			}
 
 			// Admin endpoints (strictly NO individual answer details)

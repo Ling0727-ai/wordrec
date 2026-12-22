@@ -12,11 +12,17 @@ import (
 )
 
 type Service struct {
-	db *sql.DB
+	db         *sql.DB
+	onOverview func(uid int64)
 }
 
 func NewService(db *sql.DB) *Service {
 	return &Service{db: db}
+}
+
+// SetOverviewHook registers an optional callback run when loading a student's overview (e.g. auto daily task generation).
+func (s *Service) SetOverviewHook(fn func(uid int64)) {
+	s.onOverview = fn
 }
 
 func parseTimeUTC(raw string) time.Time {
@@ -81,6 +87,9 @@ func (s *Service) updateWordMemoryTx(tx *sql.Tx, uid, wid int64, correct bool, n
 }
 
 func (s *Service) Overview(uid int64) (StudentOverview, error) {
+	if s.onOverview != nil {
+		s.onOverview(uid)
+	}
 	var ov StudentOverview
 	now := time.Now().UTC()
 	nowStr := now.Format(timeutil.Format)

@@ -1,8 +1,9 @@
-import { Copy, KeyRound, Send, Upload, Users } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, Copy, KeyRound, Search, Send, Shuffle, Trash2, Upload, Users, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   apiRequest,
   AssignmentSummary,
+  AutoDailyTaskItem,
   ImportResult,
   InviteCodeItem,
   StudentDetail,
@@ -17,15 +18,40 @@ export function TeacherPage() {
   const [tab, setTab] = useState<Tab>('students')
   const [students, setStudents] = useState<StudentProgress[]>([])
   const [selectedStudent, setSelectedStudent] = useState<StudentDetail | null>(null)
+  const [detailTab, setDetailTab] = useState<'studied' | 'mistakes' | 'records'>('studied')
+  const [studiedFilter, setStudiedFilter] = useState<'all' | 'wrong' | 'learning' | 'reviewing' | 'mastered'>('all')
   const [invites, setInvites] = useState<InviteCodeItem[]>([])
   const [inviteCount, setInviteCount] = useState(5)
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([])
+  const [autoTasks, setAutoTasks] = useState<AutoDailyTaskItem[]>([])
+  const [autoTitlePrefix, setAutoTitlePrefix] = useState('每日背诵任务')
+  const [autoWordCount, setAutoWordCount] = useState(20)
+  const [autoTimezone, setAutoTimezone] = useState(() => {
+    try {
+      return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+    } catch {
+      return 'Asia/Shanghai'
+    }
+  })
+  const [autoPos, setAutoPos] = useState('all')
+  const [autoExcludeStudied, setAutoExcludeStudied] = useState(true)
   const [words, setWords] = useState<Word[]>([])
+  const [wordTotal, setWordTotal] = useState(0)
+  const [wordPage, setWordPage] = useState(1)
+  const wordPageSize = 24
   const [wordSearch, setWordSearch] = useState('')
+  const [wordPos, setWordPos] = useState('all')
+  const [wordSort, setWordSort] = useState<'id_asc' | 'id_desc' | 'word_asc'>('id_asc')
+  const [posOptions, setPosOptions] = useState<string[]>([])
+  const [wordsLoading, setWordsLoading] = useState(false)
   const [assignTitle, setAssignTitle] = useState('')
   const [assignDue, setAssignDue] = useState('')
   const [assignStudentIds, setAssignStudentIds] = useState<number[]>([])
-  const [assignWordIds, setAssignWordIds] = useState<number[]>([])
+  const [excludeStudied, setExcludeStudied] = useState(true)
+  const [batchCount, setBatchCount] = useState(20)
+  const [batchLoading, setBatchLoading] = useState(false)
+  const [selectedWordsMap, setSelectedWordsMap] = useState<Record<number, Word>>({})
+  const assignWordIds = Object.keys(selectedWordsMap).map(Number)
   const [importFormat, setImportFormat] = useState<'csv' | 'json'>('csv')
   const [importMode, setImportMode] = useState<'skip' | 'overwrite'>('skip')
   const [importText, setImportText] = useState('')
@@ -48,24 +74,71 @@ export function TeacherPage() {
     if (res.ok && res.data) setAssignments(res.data)
   }
 
-  const loadWords = async (kw = wordSearch) => {
-    const res = await apiRequest<WordListResult>(
-      `/api/words?q=${encodeURIComponent(kw)}&page=1&page_size=100`,
-    )
-    if (res.ok && res.data) setWords(res.data.items)
+  const loadAutoTasks = async () => {
+    const res = await apiRequest<AutoDailyTaskItem[]>('/api/teacher/auto-tasks')
+    if (res.ok && res.data) setAutoTasks(res.data)
+  }
+
+  const loadPOS = async () => {
+    const res = await apiRequest<string[]>('/api/words/pos')
+    if (res.ok && res.data) setPosOptions(res.data)
+  }
+
+  const loadWords = async (opts?: {
+    kw?: string
+    pos?: string
+    sort?: string
+    page?: number
+    studentIds?: number[]
+    exclude?: boolean
+  }) => {
+    const kw = opts?.kw ?? wordSearch
+    const pos = opts?.pos ?? wordPos
+    const sort = opts?.sort ?? wordSort
+    const page = opts?.page ?? wordPage
+    const studentIds = opts?.studentIds ?? assignStudentIds
+    const exclude = opts?.exclude ?? excludeStudied
+    setWordsLoading(true)
+    const params = new URLSearchParams({
+      q: kw,
+      pos,
+      sort,
+      page: String(page),
+      page_size: String(wordPageSize),
+    })
+    if (exclude && studentIds.length > 0) {
+      params.set('exclude_studied_by', studentIds.join(','))
+    }
+    const res = await apiRequest<WordListResult>(`/api/words?${params.toString()}`)
+    if (res.ok && res.data) {
+      setWords(res.data.items)
+      setWordTotal(res.data.total)
+      setWordPage(res.data.page)
+    }
+    setWordsLoading(false)
   }
 
   useEffect(() => {
     void loadStudents()
     void loadInvites()
     void loadAssignments()
-    void loadWords('')
+    void loadAutoTasks()
+    void loadPOS()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => {
+    void loadWords({ page: 1, studentIds: assignStudentIds, exclude: excludeStudied })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assignStudentIds, excludeStudied])
+
   const openStudentDetail = async (id: number) => {
     const res = await apiRequest<StudentDetail>(`/api/teacher/students/${id}`)
-    if (res.ok && res.data) setSelectedStudent(res.data)
+    if (res.ok && res.data) {
+      setSelectedStudent(res.data)
+      setDetailTab('studied')
+      setStudiedFilter('all')
+    }
   }
 
   const handleGenerateInvites = async () => {
@@ -107,7 +180,8 @@ export function TeacherPage() {
     if (res.ok && res.data) {
       setImportResult(res.data)
       setMsg(`导入完成：新增 ${res.data.inserted}，更新 ${res.data.updated}，拒收 ${res.data.rejected.length}`)
-      void loadWords()
+      void loadPOS()
+      void loadWords({ page: 1 })
     } else {
       setErr(res.error || '导入失败')
     }
@@ -128,7 +202,8 @@ export function TeacherPage() {
     if (res.ok && res.data) {
       setImportResult(res.data)
       setMsg(`文件导入完成：新增 ${res.data.inserted}，更新 ${res.data.updated}，拒收 ${res.data.rejected.length}`)
-      void loadWords()
+      void loadPOS()
+      void loadWords({ page: 1 })
     } else {
       setErr(res.error || '文件导入失败')
     }
@@ -136,6 +211,146 @@ export function TeacherPage() {
 
   const toggleId = (list: number[], id: number, setter: (v: number[]) => void) => {
     setter(list.includes(id) ? list.filter((x) => x !== id) : [...list, id])
+  }
+
+  const toggleWord = (w: Word) => {
+    setSelectedWordsMap((prev) => {
+      if (prev[w.id]) {
+        const next = { ...prev }
+        delete next[w.id]
+        return next
+      }
+      return { ...prev, [w.id]: w }
+    })
+  }
+
+  const removeSelectedWord = (id: number) => {
+    setSelectedWordsMap((prev) => {
+      const next = { ...prev }
+      delete next[id]
+      return next
+    })
+  }
+
+  const selectPageWords = () => {
+    setSelectedWordsMap((prev) => {
+      const next = { ...prev }
+      for (const w of words) next[w.id] = w
+      return next
+    })
+  }
+
+  const deselectPageWords = () => {
+    setSelectedWordsMap((prev) => {
+      const next = { ...prev }
+      for (const w of words) delete next[w.id]
+      return next
+    })
+  }
+
+  const formatDateOffset = (days: number) => {
+    const d = new Date()
+    d.setDate(d.getDate() + days)
+    const y = d.getFullYear()
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${y}-${m}-${day}`
+  }
+
+  const selectFirstNWords = async (rawCount: number) => {
+    const count = Math.max(1, Math.min(200, Math.floor(rawCount || 0)))
+    if (!count) return
+    setBatchLoading(true)
+    const params = new URLSearchParams({
+      q: wordSearch,
+      pos: wordPos,
+      sort: wordSort,
+      page: '1',
+      page_size: String(count),
+    })
+    if (excludeStudied && assignStudentIds.length > 0) {
+      params.set('exclude_studied_by', assignStudentIds.join(','))
+    }
+    const res = await apiRequest<WordListResult>(`/api/words?${params.toString()}`)
+    if (res.ok && res.data) {
+      setSelectedWordsMap((prev) => {
+        const next = { ...prev }
+        for (const w of res.data!.items) next[w.id] = w
+        return next
+      })
+      setMsg(`已批量选中前 ${res.data.items.length} 个符合条件的单词`)
+    }
+    setBatchLoading(false)
+  }
+
+  const randomPickFromBank = async (rawCount: number) => {
+    const count = Math.max(1, Math.min(200, Math.floor(rawCount || 0)))
+    if (!count) return
+    setBatchLoading(true)
+    const params = new URLSearchParams({
+      q: wordSearch,
+      pos: wordPos,
+      sort: 'random',
+      page: '1',
+      page_size: String(count),
+    })
+    if (excludeStudied && assignStudentIds.length > 0) {
+      params.set('exclude_studied_by', assignStudentIds.join(','))
+    }
+    const res = await apiRequest<WordListResult>(`/api/words?${params.toString()}`)
+    if (res.ok && res.data) {
+      setSelectedWordsMap((prev) => {
+        const next = { ...prev }
+        for (const w of res.data!.items) next[w.id] = w
+        return next
+      })
+      setMsg(`已从全库随机抽取 ${res.data.items.length} 个符合条件的单词`)
+    }
+    setBatchLoading(false)
+  }
+
+  const handleCreateAutoDailyTasks = async () => {
+    setErr('')
+    setMsg('')
+    if (!assignStudentIds.length) {
+      setErr('请先在上方选择至少一名学生')
+      return
+    }
+    const res = await apiRequest<AutoDailyTaskItem[]>('/api/teacher/auto-tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        student_ids: assignStudentIds,
+        title_prefix: autoTitlePrefix,
+        word_count: autoWordCount,
+        pos: autoPos === 'all' ? '' : autoPos,
+        exclude_studied: autoExcludeStudied,
+        timezone: autoTimezone,
+      }),
+    })
+    if (res.ok && res.data) {
+      setMsg(`已为 ${res.data.length} 名学生启用自动每日任务（今日任务已同步生成）`)
+      void loadAutoTasks()
+      void loadAssignments()
+    } else {
+      setErr(res.error || '创建自动每日任务失败')
+    }
+  }
+
+  const toggleAutoTask = async (item: AutoDailyTaskItem) => {
+    const res = await apiRequest(`/api/teacher/auto-tasks/${item.id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active: !item.is_active }),
+    })
+    if (res.ok) {
+      void loadAutoTasks()
+    }
+  }
+
+  const deleteAutoTask = async (id: number) => {
+    const res = await apiRequest(`/api/teacher/auto-tasks/${id}`, { method: 'DELETE' })
+    if (res.ok) {
+      setAutoTasks((prev) => prev.filter((it) => it.id !== id))
+    }
   }
 
   const handleCreateAssignment = async () => {
@@ -153,12 +368,16 @@ export function TeacherPage() {
     if (res.ok && res.data) {
       setMsg(`成功下发 ${res.data.length} 条背诵任务`)
       setAssignTitle('')
-      setAssignWordIds([])
+      setSelectedWordsMap({})
       void loadAssignments()
     } else {
       setErr(res.error || '创建任务失败')
     }
   }
+
+  const totalWordPages = Math.max(1, Math.ceil(wordTotal / wordPageSize))
+  const allPageSelected = words.length > 0 && words.every((w) => !!selectedWordsMap[w.id])
+  const selectedWordsList = Object.values(selectedWordsMap)
 
   return (
     <div>
@@ -263,68 +482,192 @@ export function TeacherPage() {
             )}
           </div>
 
-          {selectedStudent && (
-            <div className="card">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-                <h3 style={{ margin: 0, fontSize: 16 }}>
-                  {selectedStudent.name} (@{selectedStudent.username})
-                </h3>
-                <button className="btn btn-outline btn-sm" onClick={() => setSelectedStudent(null)}>
-                  关闭
-                </button>
-              </div>
-              <h4 style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 8px' }}>近期记录</h4>
-              {!selectedStudent.records.length ? (
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 16 }}>暂无记录</div>
-              ) : (
-                <div className="table-wrap" style={{ marginBottom: 16 }}>
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>范围</th>
-                        <th>对/错</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {selectedStudent.records.slice(0, 8).map((r) => (
-                        <tr key={r.id}>
-                          <td>{r.range}</td>
-                          <td>
-                            {r.cc} / {r.ic}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-              <h4 style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 8px' }}>高频错词</h4>
-              {!selectedStudent.mistakes.length ? (
-                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>暂无错词</div>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {selectedStudent.mistakes.slice(0, 12).map((m) => (
-                    <div
-                      key={m.wid}
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        fontSize: 13,
-                        padding: '6px 10px',
-                        borderRadius: 8,
-                        background: 'var(--surface-subtle)',
-                      }}
-                    >
-                      <span>
-                        <strong>{m.word}</strong> · {m.trans}
-                      </span>
-                      <span className="badge badge-red">{m.times} 次</span>
+          {selectedStudent && (() => {
+            const studiedAll = selectedStudent.studied_words || []
+            const filteredStudied = studiedAll.filter((w) => {
+              if (studiedFilter === 'wrong') return w.mistake_times > 0 || !w.last_result
+              if (studiedFilter === 'learning') return w.stage === 'learning'
+              if (studiedFilter === 'reviewing') return w.stage === 'reviewing'
+              if (studiedFilter === 'mastered') return w.stage === 'mastered'
+              return true
+            })
+            const wrongTotal = studiedAll.filter((w) => w.mistake_times > 0 || !w.last_result).length
+            return (
+              <div className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: 16 }}>
+                      {selectedStudent.name} (@{selectedStudent.username})
+                    </h3>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                      已背 {studiedAll.length} 词 · 错词 {selectedStudent.mistakes.length} 个 · {selectedStudent.records.length} 轮记录
                     </div>
-                  ))}
+                  </div>
+                  <button className="btn btn-outline btn-sm" onClick={() => setSelectedStudent(null)}>
+                    关闭
+                  </button>
                 </div>
-              )}
-            </div>
-          )}
+
+                <div className="tabs" style={{ marginBottom: 12 }}>
+                  <button
+                    className={`tab-btn ${detailTab === 'studied' ? 'active' : ''}`}
+                    onClick={() => setDetailTab('studied')}
+                  >
+                    已背单词 ({studiedAll.length})
+                  </button>
+                  <button
+                    className={`tab-btn ${detailTab === 'mistakes' ? 'active' : ''}`}
+                    onClick={() => setDetailTab('mistakes')}
+                  >
+                    高频错词 ({selectedStudent.mistakes.length})
+                  </button>
+                  <button
+                    className={`tab-btn ${detailTab === 'records' ? 'active' : ''}`}
+                    onClick={() => setDetailTab('records')}
+                  >
+                    近期记录 ({selectedStudent.records.length})
+                  </button>
+                </div>
+
+                {detailTab === 'studied' && (
+                  <div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+                      {(
+                        [
+                          ['all', `全部 (${studiedAll.length})`],
+                          ['wrong', `答错过 (${wrongTotal})`],
+                          ['learning', '学习中'],
+                          ['reviewing', '巩固中'],
+                          ['mastered', '已掌握'],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`btn btn-sm ${studiedFilter === key ? 'btn-primary' : 'btn-outline'}`}
+                          onClick={() => setStudiedFilter(key)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {!filteredStudied.length ? (
+                      <div className="empty-state" style={{ padding: '20px 10px' }}>该筛选下暂无单词</div>
+                    ) : (
+                      <div className="table-wrap" style={{ maxHeight: 380, overflowY: 'auto' }}>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>单词 / 释义</th>
+                              <th>最近结果</th>
+                              <th>阶段</th>
+                              <th>错次</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {filteredStudied.map((w) => (
+                              <tr key={w.wid}>
+                                <td>
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                    <span style={{ fontWeight: 600 }}>{w.word}</span>
+                                    {w.pos && <span className="badge badge-blue" style={{ padding: '1px 5px', fontSize: 10.5 }}>{w.pos}</span>}
+                                  </div>
+                                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{w.trans}</div>
+                                </td>
+                                <td>
+                                  {w.last_result ? (
+                                    <span className="badge badge-green">对</span>
+                                  ) : (
+                                    <span className="badge badge-red">错</span>
+                                  )}
+                                </td>
+                                <td>
+                                  {w.stage === 'mastered' && <span className="badge badge-green">已掌握</span>}
+                                  {w.stage === 'reviewing' && <span className="badge badge-blue">巩固中</span>}
+                                  {w.stage === 'learning' && <span className="badge badge-red">学习中</span>}
+                                </td>
+                                <td>
+                                  {w.mistake_times > 0 ? (
+                                    <span className="badge badge-red">{w.mistake_times} 次</span>
+                                  ) : (
+                                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>0</span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {detailTab === 'mistakes' && (
+                  !selectedStudent.mistakes.length ? (
+                    <div className="empty-state" style={{ padding: '20px 10px' }}>暂无错词</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 380, overflowY: 'auto' }}>
+                      {selectedStudent.mistakes.map((m) => (
+                        <div
+                          key={m.wid}
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            fontSize: 13,
+                            padding: '8px 10px',
+                            borderRadius: 8,
+                            background: 'var(--surface-subtle)',
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <strong>{m.word}</strong>{' '}
+                            {m.pos && <span className="badge badge-blue" style={{ padding: '1px 5px', fontSize: 10.5 }}>{m.pos}</span>}
+                            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{m.trans}</div>
+                          </div>
+                          <span className="badge badge-red">{m.times} 次</span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                )}
+
+                {detailTab === 'records' && (
+                  !selectedStudent.records.length ? (
+                    <div className="empty-state" style={{ padding: '20px 10px' }}>暂无记录</div>
+                  ) : (
+                    <div className="table-wrap" style={{ maxHeight: 380, overflowY: 'auto' }}>
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>范围</th>
+                            <th>对 / 错</th>
+                            <th>时间</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {selectedStudent.records.map((r) => (
+                            <tr key={r.id}>
+                              <td>{r.range}</td>
+                              <td>
+                                <span className="badge badge-green">{r.cc}</span>{' '}
+                                <span className="badge badge-red">{r.ic}</span>
+                              </td>
+                              <td style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                {new Date(r.created_at).toLocaleString()}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                )}
+              </div>
+            )
+          })()}
         </div>
       )}
 
@@ -407,25 +750,102 @@ export function TeacherPage() {
       )}
 
       {tab === 'assign' && (
-        <div className="grid-2">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div className="card">
-            <h3 style={{ margin: '0 0 14px', fontSize: 16 }}>新建背诵任务</h3>
-            <div className="field">
-              <label>任务标题</label>
-              <input
-                className="input"
-                value={assignTitle}
-                onChange={(e) => setAssignTitle(e.target.value)}
-                placeholder="例如：第一周高频动词打卡"
-              />
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 16 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 17 }}>新建背诵任务</h3>
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                  支持按关键词、词性筛选与翻页多选，跨页切换会保留已选单词
+                </div>
+              </div>
+              <button
+                className="btn btn-primary"
+                onClick={handleCreateAssignment}
+                disabled={!assignTitle.trim() || !assignStudentIds.length || !assignWordIds.length}
+              >
+                <Send size={15} />
+                下发任务（{assignStudentIds.length} 人 · {assignWordIds.length} 词）
+              </button>
             </div>
-            <div className="field">
-              <label>截止日期（可选）</label>
-              <input className="input" type="date" value={assignDue} onChange={(e) => setAssignDue(e.target.value)} />
+
+            <div className="grid-2" style={{ marginBottom: 14 }}>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>任务标题</label>
+                <input
+                  className="input"
+                  value={assignTitle}
+                  onChange={(e) => setAssignTitle(e.target.value)}
+                  placeholder="例如：第一周高频动词打卡"
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>截止日期（可选，支持快捷选择或日历勾选）</label>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <input
+                    className="input"
+                    type="date"
+                    style={{ width: 170 }}
+                    value={assignDue}
+                    onChange={(e) => setAssignDue(e.target.value)}
+                  />
+                  {[
+                    { label: '今天', days: 0 },
+                    { label: '明天', days: 1 },
+                    { label: '3天后', days: 3 },
+                    { label: '一周后', days: 7 },
+                    { label: '两周后', days: 14 },
+                  ].map((opt) => {
+                    const target = formatDateOffset(opt.days)
+                    const active = assignDue === target
+                    return (
+                      <button
+                        key={opt.days}
+                        type="button"
+                        className={`btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`}
+                        onClick={() => setAssignDue(target)}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                  {assignDue && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => setAssignDue('')}
+                    >
+                      不限
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             <div className="field">
-              <label>选择学生（已选 {assignStudentIds.length} 人）</label>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <label style={{ margin: 0 }}>选择学生（已选 {assignStudentIds.length} / {students.length} 人）</label>
+                {students.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => setAssignStudentIds(students.map((s) => s.id))}
+                    >
+                      全选学生
+                    </button>
+                    {assignStudentIds.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-outline btn-sm"
+                        onClick={() => setAssignStudentIds([])}
+                      >
+                        清空
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {students.map((s) => {
                   const active = assignStudentIds.includes(s.id)
@@ -436,6 +856,7 @@ export function TeacherPage() {
                       className={`btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`}
                       onClick={() => toggleId(assignStudentIds, s.id, setAssignStudentIds)}
                     >
+                      {active && <Check size={13} />}
                       {s.name}
                     </button>
                   )
@@ -444,60 +865,453 @@ export function TeacherPage() {
               </div>
             </div>
 
-            <div className="field">
-              <label>选择单词（已选 {assignWordIds.length} 词）</label>
-              <div className="toolbar" style={{ marginBottom: 8 }}>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+                <label style={{ margin: 0 }}>
+                  选择单词（已选 <strong>{assignWordIds.length}</strong> 词 · 词库共 {wordTotal} 词）
+                </label>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <input
+                      type="number"
+                      min={1}
+                      max={200}
+                      className="input"
+                      style={{ width: 72, padding: '5px 8px', fontSize: 13 }}
+                      value={batchCount}
+                      onChange={(e) => setBatchCount(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
+                      title="输入要批量选中的词数（1-200）"
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => void selectFirstNWords(batchCount)}
+                      disabled={batchLoading || !wordTotal}
+                    >
+                      {batchLoading ? '选择中...' : `选前 ${batchCount} 词`}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => void randomPickFromBank(batchCount)}
+                      disabled={batchLoading || !wordTotal}
+                      title="从整个筛选后的词库中随机抽取 N 个词"
+                    >
+                      <Shuffle size={13} />
+                      全库随机抽 {batchCount} 词
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={allPageSelected ? deselectPageWords : selectPageWords}
+                    disabled={!words.length}
+                  >
+                    {allPageSelected ? '取消本页' : '全选本页'}
+                  </button>
+                  {assignWordIds.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      style={{ color: 'var(--danger)' }}
+                      onClick={() => setSelectedWordsMap({})}
+                    >
+                      <Trash2 size={13} />
+                      清空已选
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="toolbar" style={{ marginBottom: 10 }}>
                 <input
                   className="input"
-                  placeholder="搜索单词..."
+                  placeholder="搜索单词或中文释义..."
                   value={wordSearch}
                   onChange={(e) => setWordSearch(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && loadWords(wordSearch)}
-                  style={{ maxWidth: 200 }}
+                  onKeyDown={(e) => e.key === 'Enter' && void loadWords({ kw: wordSearch, page: 1 })}
+                  style={{ maxWidth: 260 }}
                 />
-                <button className="btn btn-outline btn-sm" onClick={() => loadWords(wordSearch)}>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={wordPos}
+                  onChange={(e) => {
+                    const nextPos = e.target.value
+                    setWordPos(nextPos)
+                    void loadWords({ pos: nextPos, page: 1 })
+                  }}
+                >
+                  <option value="all">全部词性</option>
+                  {posOptions.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={wordSort}
+                  onChange={(e) => {
+                    const nextSort = e.target.value as 'id_asc' | 'id_desc' | 'word_asc'
+                    setWordSort(nextSort)
+                    void loadWords({ sort: nextSort, page: 1 })
+                  }}
+                >
+                  <option value="id_asc">默认顺序</option>
+                  <option value="id_desc">最新导入</option>
+                  <option value="word_asc">字母 A–Z</option>
+                </select>
+                <button className="btn btn-primary btn-sm" onClick={() => void loadWords({ kw: wordSearch, page: 1 })}>
+                  <Search size={14} />
                   筛选
                 </button>
-                <button
-                  className="btn btn-outline btn-sm"
-                  onClick={() => setAssignWordIds(words.slice(0, 10).map((w) => w.id))}
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 13,
+                    color: 'var(--text-secondary)',
+                    cursor: 'pointer',
+                    marginLeft: 4,
+                    userSelect: 'none',
+                  }}
                 >
-                  快选前10词
-                </button>
+                  <input
+                    type="checkbox"
+                    checked={excludeStudied}
+                    onChange={(e) => setExcludeStudied(e.target.checked)}
+                  />
+                  忽略所选学生已背过的单词
+                </label>
+                {excludeStudied && assignStudentIds.length > 0 && (
+                  <span className="badge badge-green">已自动过滤</span>
+                )}
               </div>
+
+              {selectedWordsList.length > 0 && (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    padding: '10px 12px',
+                    borderRadius: 12,
+                    border: '1px solid rgba(37, 99, 235, 0.25)',
+                    background: 'var(--primary-soft)',
+                  }}
+                >
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--primary)', marginBottom: 6 }}>
+                    已选清单（{selectedWordsList.length} 词，点击可移除）
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 96, overflowY: 'auto' }}>
+                    {selectedWordsList.map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => removeSelectedWord(w.id)}
+                        title={`移除 ${w.word}：${w.trans}`}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 4,
+                          padding: '3px 8px',
+                          borderRadius: 999,
+                          border: '1px solid rgba(37, 99, 235, 0.28)',
+                          background: 'rgba(255,255,255,0.85)',
+                          color: 'var(--text)',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          cursor: 'pointer',
+                        }}
+                      >
+                        {w.word}
+                        <X size={12} color="var(--text-muted)" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {wordsLoading ? (
+                <div className="empty-state" style={{ padding: '28px 16px' }}>正在加载词库...</div>
+              ) : !words.length ? (
+                <div className="empty-state" style={{ padding: '28px 16px' }}>没有匹配的单词，换个关键词或词性试试</div>
+              ) : (
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+                    gap: 8,
+                    maxHeight: 380,
+                    overflowY: 'auto',
+                    padding: 4,
+                  }}
+                >
+                  {words.map((w) => {
+                    const active = !!selectedWordsMap[w.id]
+                    return (
+                      <button
+                        key={w.id}
+                        type="button"
+                        onClick={() => toggleWord(w)}
+                        style={{
+                          textAlign: 'left',
+                          padding: '10px 12px',
+                          borderRadius: 12,
+                          border: active ? '1.5px solid var(--primary)' : '1px solid var(--border)',
+                          background: active ? 'var(--primary-soft)' : 'var(--surface-hover)',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                          transition: 'all 0.14s ease',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, width: '100%' }}>
+                          <span style={{ fontWeight: 700, fontSize: 14, color: 'var(--text)' }}>{w.word}</span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                            {w.pos && <span className="badge badge-blue" style={{ padding: '1px 6px', fontSize: 11 }}>{w.pos}</span>}
+                            <span
+                              style={{
+                                width: 18,
+                                height: 18,
+                                borderRadius: 6,
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                border: active ? 'none' : '1.5px solid rgba(15, 23, 42, 0.2)',
+                                background: active ? 'var(--primary)' : 'rgba(255,255,255,0.7)',
+                                color: '#fff',
+                              }}
+                            >
+                              {active && <Check size={12} strokeWidth={3} />}
+                            </span>
+                          </div>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: 12,
+                            color: 'var(--text-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            width: '100%',
+                          }}
+                          title={w.trans}
+                        >
+                          {w.trans}
+                        </div>
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+
               <div
                 style={{
-                  maxHeight: 220,
-                  overflowY: 'auto',
-                  border: '1px solid var(--border)',
-                  borderRadius: 10,
-                  padding: 8,
                   display: 'flex',
-                  flexWrap: 'wrap',
-                  gap: 6,
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  marginTop: 12,
+                  fontSize: 12.5,
+                  color: 'var(--text-muted)',
                 }}
               >
-                {words.map((w) => {
-                  const active = assignWordIds.includes(w.id)
-                  return (
-                    <button
-                      key={w.id}
-                      type="button"
-                      className={`btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`}
-                      onClick={() => toggleId(assignWordIds, w.id, setAssignWordIds)}
-                      title={w.trans}
-                    >
-                      {w.word}
-                    </button>
-                  )
-                })}
+                <span>
+                  第 {wordPage} / {totalWordPages} 页（共 {wordTotal} 词）
+                </span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={wordPage <= 1 || wordsLoading}
+                    onClick={() => void loadWords({ page: wordPage - 1 })}
+                  >
+                    <ChevronLeft size={14} />
+                    上一页
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    disabled={wordPage >= totalWordPages || wordsLoading}
+                    onClick={() => void loadWords({ page: wordPage + 1 })}
+                  >
+                    下一页
+                    <ChevronRight size={14} />
+                  </button>
+                </div>
               </div>
             </div>
+          </div>
 
-            <button className="btn btn-primary" onClick={handleCreateAssignment}>
-              <Send size={15} />
-              下发任务
-            </button>
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16 }}>自动每日任务（按学生时区自动抽词）</h3>
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', marginTop: 2 }}>
+                  按所选学生时区每天自动随机生成一次新任务；学生打开主页或创建规则当天立即生效
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => void handleCreateAutoDailyTasks()}
+                disabled={!assignStudentIds.length}
+              >
+                <Shuffle size={14} />
+                为已选 {assignStudentIds.length} 名学生启用每日任务
+              </button>
+            </div>
+
+            <div className="toolbar" style={{ marginBottom: 14 }}>
+              <input
+                className="input"
+                style={{ maxWidth: 190 }}
+                value={autoTitlePrefix}
+                onChange={(e) => setAutoTitlePrefix(e.target.value)}
+                placeholder="任务名称前缀"
+              />
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                <span>每天</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={200}
+                  className="input"
+                  style={{ width: 70, padding: '6px 8px' }}
+                  value={autoWordCount}
+                  onChange={(e) => setAutoWordCount(Math.max(1, Math.min(200, Number(e.target.value) || 1)))}
+                />
+                <span>词</span>
+              </div>
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={autoTimezone}
+                onChange={(e) => setAutoTimezone(e.target.value)}
+                title="选择学生所在时区"
+              >
+                {[
+                  ['Asia/Shanghai', 'Asia/Shanghai (UTC+8)'],
+                  ['Asia/Tokyo', 'Asia/Tokyo (UTC+9)'],
+                  ['Asia/Singapore', 'Asia/Singapore (UTC+8)'],
+                  ['UTC', 'UTC (UTC+0)'],
+                  ['Europe/London', 'Europe/London'],
+                  ['America/New_York', 'America/New_York'],
+                  ['America/Los_Angeles', 'America/Los_Angeles'],
+                  ['Australia/Sydney', 'Australia/Sydney'],
+                ].map(([val, label]) => (
+                  <option key={val} value={val}>
+                    {label}
+                  </option>
+                ))}
+                {![
+                  'Asia/Shanghai',
+                  'Asia/Tokyo',
+                  'Asia/Singapore',
+                  'UTC',
+                  'Europe/London',
+                  'America/New_York',
+                  'America/Los_Angeles',
+                  'Australia/Sydney',
+                ].includes(autoTimezone) && <option value={autoTimezone}>{autoTimezone}</option>}
+              </select>
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={autoPos}
+                onChange={(e) => setAutoPos(e.target.value)}
+              >
+                <option value="all">全部词性</option>
+                {posOptions.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  userSelect: 'none',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={autoExcludeStudied}
+                  onChange={(e) => setAutoExcludeStudied(e.target.checked)}
+                />
+                忽略已背过
+              </label>
+            </div>
+
+            {!autoTasks.length ? (
+              <div className="empty-state" style={{ padding: '18px 10px' }}>暂无自动每日任务规则</div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>学生</th>
+                      <th>任务规则</th>
+                      <th>词性 / 过滤</th>
+                      <th>学生时区</th>
+                      <th>最近生成</th>
+                      <th>状态</th>
+                      <th>操作</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {autoTasks.map((t) => (
+                      <tr key={t.id}>
+                        <td style={{ fontWeight: 600 }}>{t.student_name}</td>
+                        <td>
+                          {t.title_prefix} · <strong>{t.word_count} 词/天</strong>
+                        </td>
+                        <td style={{ fontSize: 12 }}>
+                          {t.pos ? <span className="badge badge-blue">{t.pos}</span> : '全部'}{' '}
+                          {t.exclude_studied ? '· 忽略已背' : ''}
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>{t.timezone}</td>
+                        <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                          {t.last_generated_date || '待生成'}
+                        </td>
+                        <td>
+                          {t.is_active ? (
+                            <span className="badge badge-green">运行中</span>
+                          ) : (
+                            <span className="badge badge-gray">已暂停</span>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              onClick={() => void toggleAutoTask(t)}
+                            >
+                              {t.is_active ? '暂停' : '启用'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ color: 'var(--danger)' }}
+                              onClick={() => void deleteAutoTask(t.id)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
           <div className="card">

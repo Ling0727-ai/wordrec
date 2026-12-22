@@ -141,12 +141,28 @@ export interface StudentProgress {
   last_studied_at: string
 }
 
+export interface StudentStudiedWord {
+  wid: number
+  word: string
+  trans: string
+  pos: string
+  reps: number
+  lapses: number
+  interval_days: number
+  last_result: boolean
+  mistake_times: number
+  stage: 'learning' | 'reviewing' | 'mastered'
+  last_review_at: string
+  next_review_at: string
+}
+
 export interface StudentDetail {
   id: number
   username: string
   name: string
   records: RecordSummary[]
-  mistakes: { wid: number; word: string; trans: string; times: number; updated_at: string }[]
+  mistakes: { wid: number; word: string; trans: string; pos?: string; times: number; updated_at: string }[]
+  studied_words: StudentStudiedWord[]
 }
 
 export interface InviteCodeItem {
@@ -166,6 +182,20 @@ export interface AssignmentSummary {
   student_name: string
   due_date: string
   word_count: number
+  created_at: string
+}
+
+export interface AutoDailyTaskItem {
+  id: number
+  student_id: number
+  student_name: string
+  title_prefix: string
+  word_count: number
+  pos: string
+  exclude_studied: boolean
+  timezone: string
+  is_active: boolean
+  last_generated_date: string
   created_at: string
 }
 

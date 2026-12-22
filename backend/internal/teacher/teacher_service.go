@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"wordrec/common/crypto"
 	"wordrec/common/timeutil"
@@ -96,19 +97,55 @@ func (s *Service) GetStudentDetail(studentID int64) (StudentDetail, error) {
 
 	d.Mistakes = make([]StudentMistakeDetail, 0)
 	mrows, err := s.db.Query(`
-		SELECT m.wid, w.word, w.trans, m.times, m.updated_at
+		SELECT m.wid, w.word, w.trans, w.pos, m.times, m.updated_at
 		FROM mistake_book m
 		INNER JOIN words w ON w.id = m.wid
 		WHERE m.uid = ?
 		ORDER BY m.times DESC, m.updated_at DESC
-		LIMIT 50
+		LIMIT 100
 	`, studentID)
 	if err == nil {
 		defer mrows.Close()
 		for mrows.Next() {
 			var m StudentMistakeDetail
-			if err := mrows.Scan(&m.WID, &m.Word, &m.Trans, &m.Times, &m.UpdatedAt); err == nil {
+			if err := mrows.Scan(&m.WID, &m.Word, &m.Trans, &m.POS, &m.Times, &m.UpdatedAt); err == nil {
 				d.Mistakes = append(d.Mistakes, m)
+			}
+		}
+	}
+
+	d.StudiedWords = make([]StudentStudiedWord, 0)
+	srows, err := s.db.Query(`
+		SELECT wm.wid, w.word, w.trans, w.pos,
+		       wm.reps, wm.lapses, wm.interval_days, wm.last_result,
+		       COALESCE(m.times, 0), wm.last_review_at, wm.next_review_at
+		FROM word_memory wm
+		INNER JOIN words w ON w.id = wm.wid
+		LEFT JOIN mistake_book m ON m.wid = wm.wid AND m.uid = wm.uid
+		WHERE wm.uid = ?
+		ORDER BY wm.last_review_at DESC
+		LIMIT 200
+	`, studentID)
+	if err == nil {
+		defer srows.Close()
+		for srows.Next() {
+			var sw StudentStudiedWord
+			var lastRes int
+			if err := srows.Scan(
+				&sw.WID, &sw.Word, &sw.Trans, &sw.POS,
+				&sw.Reps, &sw.Lapses, &sw.IntervalDays, &lastRes,
+				&sw.MistakeTimes, &sw.LastReviewAt, &sw.NextReviewAt,
+			); err == nil {
+				sw.LastResult = lastRes == 1
+				switch {
+				case sw.Reps <= 0 || sw.IntervalDays < 1:
+					sw.Stage = "learning"
+				case sw.IntervalDays >= 21:
+					sw.Stage = "mastered"
+				default:
+					sw.Stage = "reviewing"
+				}
+				d.StudiedWords = append(d.StudiedWords, sw)
 			}
 		}
 	}
@@ -299,4 +336,275 @@ func (s *Service) ListAssignments(teacherID int64, isAdmin bool) ([]AssignmentSu
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+func validateTimezone(tz string) (*time.Location, string, error) {
+	tz = strings.TrimSpace(tz)
+	if tz == "" {
+		tz = "Asia/Shanghai"
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return nil, "", fmt.Errorf("不支持的时区: %s", tz)
+	}
+	return loc, tz, nil
+}
+
+func (s *Service) generateDailyTaskFromRule(
+	ruleID, teacherID, studentID int64,
+	titlePrefix string,
+	wordCount int,
+	pos string,
+	excludeStudied bool,
+	timezone string,
+	lastGeneratedDate string,
+) (bool, error) {
+	loc, _, err := validateTimezone(timezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	todayLocal := time.Now().In(loc).Format("2006-01-02")
+	if lastGeneratedDate == todayLocal {
+		return false, nil
+	}
+
+	where := []string{"1=1"}
+	args := []any{}
+	if p := strings.TrimSpace(strings.ToLower(pos)); p != "" && p != "all" {
+		if !strings.HasSuffix(p, ".") {
+			p += "."
+		}
+		where = append(where, "LOWER(w.pos) = ?")
+		args = append(args, p)
+	}
+	if excludeStudied {
+		where = append(where, "NOT EXISTS (SELECT 1 FROM word_memory wm WHERE wm.wid = w.id AND wm.uid = ?)")
+		args = append(args, studentID)
+	}
+	args = append(args, wordCount)
+
+	q := fmt.Sprintf(`SELECT w.id FROM words w WHERE %s ORDER BY RANDOM() LIMIT ?`, strings.Join(where, " AND "))
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return false, err
+	}
+	wids := make([]int64, 0, wordCount)
+	for rows.Next() {
+		var wid int64
+		if err := rows.Scan(&wid); err == nil {
+			wids = append(wids, wid)
+		}
+	}
+	_ = rows.Close()
+
+	now := timeutil.NowUTC()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	if len(wids) > 0 {
+		title := fmt.Sprintf("%s (%s)", titlePrefix, todayLocal)
+		res, err := tx.Exec(
+			`INSERT INTO assignments(teacher_id, student_id, title, due_date, created_at) VALUES (?, ?, ?, ?, ?)`,
+			teacherID, studentID, title, todayLocal, now,
+		)
+		if err != nil {
+			return false, err
+		}
+		aid, err := res.LastInsertId()
+		if err != nil {
+			return false, err
+		}
+		for _, wid := range wids {
+			if _, err := tx.Exec(`INSERT OR IGNORE INTO assignment_words(assignment_id, wid) VALUES (?, ?)`, aid, wid); err != nil {
+				return false, err
+			}
+		}
+	}
+
+	if _, err := tx.Exec(
+		`UPDATE auto_daily_tasks SET last_generated_date = ?, updated_at = ? WHERE id = ?`,
+		todayLocal, now, ruleID,
+	); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return len(wids) > 0, nil
+}
+
+// EnsureDailyTasksForStudent generates today's assignments for all active auto-daily rules of a student.
+func (s *Service) EnsureDailyTasksForStudent(studentID int64) {
+	rows, err := s.db.Query(`
+		SELECT id, teacher_id, student_id, title_prefix, word_count, pos, exclude_studied, timezone, last_generated_date
+		FROM auto_daily_tasks
+		WHERE student_id = ? AND is_active = 1
+	`, studentID)
+	if err != nil {
+		return
+	}
+	type rule struct {
+		id, teacherID, studentID int64
+		titlePrefix, pos, tz     string
+		lastDate                 string
+		wordCount                int
+		excludeStudied           bool
+	}
+	rules := make([]rule, 0)
+	for rows.Next() {
+		var r rule
+		var ex int
+		if err := rows.Scan(&r.id, &r.teacherID, &r.studentID, &r.titlePrefix, &r.wordCount, &r.pos, &ex, &r.tz, &r.lastDate); err == nil {
+			r.excludeStudied = ex == 1
+			rules = append(rules, r)
+		}
+	}
+	_ = rows.Close()
+
+	for _, r := range rules {
+		_, _ = s.generateDailyTaskFromRule(r.id, r.teacherID, r.studentID, r.titlePrefix, r.wordCount, r.pos, r.excludeStudied, r.tz, r.lastDate)
+	}
+}
+
+func (s *Service) CreateAutoDailyTasks(teacherID int64, req CreateAutoDailyTaskRequest) ([]AutoDailyTaskItem, error) {
+	if len(req.StudentIDs) == 0 {
+		return nil, errors.New("请至少选择一名学生")
+	}
+	prefix := strings.TrimSpace(req.TitlePrefix)
+	if prefix == "" {
+		prefix = "每日背诵任务"
+	}
+	wordCount := req.WordCount
+	if wordCount < 1 {
+		wordCount = 20
+	}
+	if wordCount > 200 {
+		wordCount = 200
+	}
+	_, tz, err := validateTimezone(req.Timezone)
+	if err != nil {
+		return nil, err
+	}
+	pos := strings.TrimSpace(req.POS)
+	if pos == "all" {
+		pos = ""
+	}
+	excludeStudied := true
+	if req.ExcludeStudied != nil {
+		excludeStudied = *req.ExcludeStudied
+	}
+	excludeInt := 0
+	if excludeStudied {
+		excludeInt = 1
+	}
+
+	now := timeutil.NowUTC()
+	created := make([]AutoDailyTaskItem, 0, len(req.StudentIDs))
+	for _, sid := range req.StudentIDs {
+		var sName string
+		if err := s.db.QueryRow(`SELECT name FROM users WHERE id = ? AND role = 'user'`, sid).Scan(&sName); err != nil {
+			return nil, fmt.Errorf("学生 ID %d 不存在", sid)
+		}
+		res, err := s.db.Exec(`
+			INSERT INTO auto_daily_tasks(teacher_id, student_id, title_prefix, word_count, pos, exclude_studied, timezone, is_active, last_generated_date, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', ?, ?)
+		`, teacherID, sid, prefix, wordCount, pos, excludeInt, tz, now, now)
+		if err != nil {
+			return nil, err
+		}
+		id, _ := res.LastInsertId()
+		_, _ = s.generateDailyTaskFromRule(id, teacherID, sid, prefix, wordCount, pos, excludeStudied, tz, "")
+		var lastDate string
+		_ = s.db.QueryRow(`SELECT last_generated_date FROM auto_daily_tasks WHERE id = ?`, id).Scan(&lastDate)
+		created = append(created, AutoDailyTaskItem{
+			ID:                id,
+			StudentID:         sid,
+			StudentName:       sName,
+			TitlePrefix:       prefix,
+			WordCount:         wordCount,
+			POS:               pos,
+			ExcludeStudied:    excludeStudied,
+			Timezone:          tz,
+			IsActive:          true,
+			LastGeneratedDate: lastDate,
+			CreatedAt:         now,
+		})
+	}
+	return created, nil
+}
+
+func (s *Service) ListAutoDailyTasks(teacherID int64, isAdmin bool) ([]AutoDailyTaskItem, error) {
+	base := `
+		SELECT t.id, t.student_id, u.name, t.title_prefix, t.word_count, t.pos, t.exclude_studied, t.timezone, t.is_active, t.last_generated_date, t.created_at
+		FROM auto_daily_tasks t
+		INNER JOIN users u ON u.id = t.student_id
+	`
+	var rows *sql.Rows
+	var err error
+	if isAdmin {
+		rows, err = s.db.Query(base + ` ORDER BY t.id DESC LIMIT 100`)
+	} else {
+		rows, err = s.db.Query(base+` WHERE t.teacher_id = ? ORDER BY t.id DESC LIMIT 100`, teacherID)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]AutoDailyTaskItem, 0)
+	for rows.Next() {
+		var it AutoDailyTaskItem
+		var ex, active int
+		if err := rows.Scan(
+			&it.ID, &it.StudentID, &it.StudentName, &it.TitlePrefix,
+			&it.WordCount, &it.POS, &ex, &it.Timezone, &active, &it.LastGeneratedDate, &it.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		it.ExcludeStudied = ex == 1
+		it.IsActive = active == 1
+		out = append(out, it)
+	}
+	return out, nil
+}
+
+func (s *Service) ToggleAutoDailyTask(teacherID int64, isAdmin bool, ruleID int64, isActive bool) error {
+	val := 0
+	if isActive {
+		val = 1
+	}
+	var res sql.Result
+	var err error
+	if isAdmin {
+		res, err = s.db.Exec(`UPDATE auto_daily_tasks SET is_active = ?, updated_at = ? WHERE id = ?`, val, timeutil.NowUTC(), ruleID)
+	} else {
+		res, err = s.db.Exec(`UPDATE auto_daily_tasks SET is_active = ?, updated_at = ? WHERE id = ? AND teacher_id = ?`, val, timeutil.NowUTC(), ruleID, teacherID)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("规则不存在或无权限")
+	}
+	return nil
+}
+
+func (s *Service) DeleteAutoDailyTask(teacherID int64, isAdmin bool, ruleID int64) error {
+	var res sql.Result
+	var err error
+	if isAdmin {
+		res, err = s.db.Exec(`DELETE FROM auto_daily_tasks WHERE id = ?`, ruleID)
+	} else {
+		res, err = s.db.Exec(`DELETE FROM auto_daily_tasks WHERE id = ? AND teacher_id = ?`, ruleID, teacherID)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("规则不存在或无权限")
+	}
+	return nil
 }

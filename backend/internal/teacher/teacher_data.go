@@ -54,14 +54,58 @@ type StudentMistakeDetail struct {
 	WID       int64  `json:"wid"`
 	Word      string `json:"word"`
 	Trans     string `json:"trans"`
+	POS       string `json:"pos"`
 	Times     int    `json:"times"`
 	UpdatedAt string `json:"updated_at"`
 }
 
+type StudentStudiedWord struct {
+	WID          int64   `json:"wid"`
+	Word         string  `json:"word"`
+	Trans        string  `json:"trans"`
+	POS          string  `json:"pos"`
+	Reps         int     `json:"reps"`
+	Lapses       int     `json:"lapses"`
+	IntervalDays float64 `json:"interval_days"`
+	LastResult   bool    `json:"last_result"`
+	MistakeTimes int     `json:"mistake_times"`
+	Stage        string  `json:"stage"` // "learning" | "reviewing" | "mastered"
+	LastReviewAt string  `json:"last_review_at"`
+	NextReviewAt string  `json:"next_review_at"`
+}
+
 type StudentDetail struct {
-	ID       int64                  `json:"id"`
-	Username string                 `json:"username"`
-	Name     string                 `json:"name"`
-	Records  []StudentRecordDetail  `json:"records"`
-	Mistakes []StudentMistakeDetail `json:"mistakes"`
+	ID           int64                  `json:"id"`
+	Username     string                 `json:"username"`
+	Name         string                 `json:"name"`
+	Records      []StudentRecordDetail  `json:"records"`
+	Mistakes     []StudentMistakeDetail `json:"mistakes"`
+	StudiedWords []StudentStudiedWord   `json:"studied_words"`
+}
+
+type CreateAutoDailyTaskRequest struct {
+	StudentIDs     []int64 `json:"student_ids"`
+	TitlePrefix    string  `json:"title_prefix"`
+	WordCount      int     `json:"word_count"`
+	POS            string  `json:"pos"`
+	ExcludeStudied *bool   `json:"exclude_studied"`
+	Timezone       string  `json:"timezone"`
+}
+
+type ToggleAutoDailyTaskRequest struct {
+	IsActive bool `json:"is_active"`
+}
+
+type AutoDailyTaskItem struct {
+	ID                int64  `json:"id"`
+	StudentID         int64  `json:"student_id"`
+	StudentName       string `json:"student_name"`
+	TitlePrefix       string `json:"title_prefix"`
+	WordCount         int    `json:"word_count"`
+	POS               string `json:"pos"`
+	ExcludeStudied    bool   `json:"exclude_studied"`
+	Timezone          string `json:"timezone"`
+	IsActive          bool   `json:"is_active"`
+	LastGeneratedDate string `json:"last_generated_date"`
+	CreatedAt         string `json:"created_at"`
 }
