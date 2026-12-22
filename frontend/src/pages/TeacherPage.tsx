@@ -1,4 +1,4 @@
-import { Bell, Check, ChevronLeft, ChevronRight, Copy, KeyRound, Pencil, Search, Send, Shuffle, Trash2, Upload, Users, X } from 'lucide-react'
+import { Bell, Check, ChevronLeft, ChevronRight, CloudDownload, Copy, KeyRound, Pencil, Search, Send, Shuffle, Sparkles, Trash2, Upload, Users, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   apiRequest,
@@ -9,7 +9,9 @@ import {
   StudentDetail,
   StudentProgress,
   Word,
+  WordBankPreset,
   WordListResult,
+  WordTagsResult,
 } from '../api/client'
 import { WebhookPanel } from '../components/WebhookPanel'
 
@@ -45,8 +47,21 @@ export function TeacherPage() {
   const wordPageSize = 24
   const [wordSearch, setWordSearch] = useState('')
   const [wordPos, setWordPos] = useState('all')
+  const [wordSource, setWordSource] = useState('all')
+  const [wordDifficulty, setWordDifficulty] = useState('all')
   const [wordSort, setWordSort] = useState<'id_asc' | 'id_desc' | 'word_asc'>('id_asc')
   const [posOptions, setPosOptions] = useState<string[]>([])
+  const [sourceOptions, setSourceOptions] = useState<string[]>([])
+  const [difficultyOptions, setDifficultyOptions] = useState<string[]>([])
+  const [presets, setPresets] = useState<WordBankPreset[]>([])
+  const [pullPreset, setPullPreset] = useState('cet4')
+  const [pullCustomUrl, setPullCustomUrl] = useState('')
+  const [pullSource, setPullSource] = useState('')
+  const [pullDifficulty, setPullDifficulty] = useState('')
+  const [pullLimit, setPullLimit] = useState(300)
+  const [pullMode, setPullMode] = useState<'skip' | 'overwrite'>('skip')
+  const [pulling, setPulling] = useState(false)
+  const [autoTagging, setAutoTagging] = useState(false)
   const [wordsLoading, setWordsLoading] = useState(false)
   const [assignTitle, setAssignTitle] = useState('')
   const [assignDue, setAssignDue] = useState('')
@@ -84,13 +99,24 @@ export function TeacherPage() {
   }
 
   const loadPOS = async () => {
-    const res = await apiRequest<string[]>('/api/words/pos')
-    if (res.ok && res.data) setPosOptions(res.data)
+    const res = await apiRequest<WordTagsResult>('/api/words/tags')
+    if (res.ok && res.data) {
+      setPosOptions(res.data.pos)
+      setSourceOptions(res.data.sources)
+      setDifficultyOptions(res.data.difficulties)
+    }
+  }
+
+  const loadPresets = async () => {
+    const res = await apiRequest<WordBankPreset[]>('/api/teacher/words/presets')
+    if (res.ok && res.data) setPresets(res.data)
   }
 
   const loadWords = async (opts?: {
     kw?: string
     pos?: string
+    source?: string
+    difficulty?: string
     sort?: string
     page?: number
     studentIds?: number[]
@@ -98,6 +124,8 @@ export function TeacherPage() {
   }) => {
     const kw = opts?.kw ?? wordSearch
     const pos = opts?.pos ?? wordPos
+    const source = opts?.source ?? wordSource
+    const difficulty = opts?.difficulty ?? wordDifficulty
     const sort = opts?.sort ?? wordSort
     const page = opts?.page ?? wordPage
     const studentIds = opts?.studentIds ?? assignStudentIds
@@ -106,6 +134,8 @@ export function TeacherPage() {
     const params = new URLSearchParams({
       q: kw,
       pos,
+      source,
+      difficulty,
       sort,
       page: String(page),
       page_size: String(wordPageSize),
@@ -128,6 +158,7 @@ export function TeacherPage() {
     void loadAssignments()
     void loadAutoTasks()
     void loadPOS()
+    void loadPresets()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -188,6 +219,49 @@ export function TeacherPage() {
       void loadWords({ page: 1 })
     } else {
       setErr(res.error || '导入失败')
+    }
+  }
+
+  const handlePullWordBank = async () => {
+    setErr('')
+    setMsg('')
+    setImportResult(null)
+    setPulling(true)
+    const isCustom = pullPreset === 'custom'
+    const res = await apiRequest<ImportResult>('/api/teacher/words/pull', {
+      method: 'POST',
+      body: JSON.stringify({
+        preset_key: isCustom ? '' : pullPreset,
+        url: isCustom ? pullCustomUrl : '',
+        source: pullSource,
+        difficulty: pullDifficulty,
+        mode: pullMode,
+        limit: pullLimit,
+      }),
+    })
+    setPulling(false)
+    if (res.ok && res.data) {
+      setImportResult(res.data)
+      setMsg(`网络词库拉取完成：新增 ${res.data.inserted}，更新 ${res.data.updated}，跳过/拒收 ${res.data.rejected.length}`)
+      void loadPOS()
+      void loadWords({ page: 1 })
+    } else {
+      setErr(res.error || '拉取词库失败')
+    }
+  }
+
+  const handleAutoTag = async () => {
+    setErr('')
+    setMsg('')
+    setAutoTagging(true)
+    const res = await apiRequest<{ updated: number }>('/api/teacher/words/auto-tag', { method: 'POST' })
+    setAutoTagging(false)
+    if (res.ok && res.data) {
+      setMsg(`已自动为 ${res.data.updated} 个缺失标签的单词标注来源 (from) 与难度`)
+      void loadPOS()
+      void loadWords({ page: 1 })
+    } else {
+      setErr(res.error || '自动标注失败')
     }
   }
 
@@ -268,6 +342,8 @@ export function TeacherPage() {
     const params = new URLSearchParams({
       q: wordSearch,
       pos: wordPos,
+      source: wordSource,
+      difficulty: wordDifficulty,
       sort: wordSort,
       page: '1',
       page_size: String(count),
@@ -294,6 +370,8 @@ export function TeacherPage() {
     const params = new URLSearchParams({
       q: wordSearch,
       pos: wordPos,
+      source: wordSource,
+      difficulty: wordDifficulty,
       sort: 'random',
       page: '1',
       page_size: String(count),
@@ -722,7 +800,111 @@ export function TeacherPage() {
       )}
 
       {tab === 'import' && (
-        <div className="card">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div className="card">
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
+              <h3 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <CloudDownload size={18} color="var(--primary)" />
+                从网络拉取词库 & 自动标注标签
+              </h3>
+              <button
+                type="button"
+                className="btn btn-outline btn-sm"
+                disabled={autoTagging}
+                onClick={() => void handleAutoTag()}
+              >
+                <Sparkles size={14} />
+                {autoTagging ? '标注中...' : '一键自动标注已有词库'}
+              </button>
+            </div>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--text-muted)' }}>
+              内置初中、高中、CET-4、CET-6、考研、TOEFL、SAT 开源词库，也可粘贴自定义 JSON / CSV 链接，拉取时自动标注 <strong>来源 (from)</strong> 与 <strong>难度</strong> 标签。
+            </p>
+            <div className="toolbar" style={{ marginBottom: 10 }}>
+              <select
+                className="select"
+                style={{ width: 'auto', minWidth: 210 }}
+                value={pullPreset}
+                onChange={(e) => {
+                  const val = e.target.value
+                  setPullPreset(val)
+                  const p = presets.find((x) => x.key === val)
+                  if (p) {
+                    setPullSource(p.source)
+                    setPullDifficulty(p.difficulty)
+                  } else {
+                    setPullSource('')
+                    setPullDifficulty('')
+                  }
+                }}
+              >
+                {presets.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.name}（{p.difficulty}）
+                  </option>
+                ))}
+                <option value="custom">自定义网络 URL...</option>
+              </select>
+              {pullPreset === 'custom' && (
+                <input
+                  className="input mono"
+                  style={{ minWidth: 260, flex: 1 }}
+                  placeholder="https://raw.githubusercontent.com/.../words.json"
+                  value={pullCustomUrl}
+                  onChange={(e) => setPullCustomUrl(e.target.value)}
+                />
+              )}
+              <input
+                className="input"
+                style={{ width: 130 }}
+                placeholder="来源 tag（自动）"
+                value={pullSource}
+                onChange={(e) => setPullSource(e.target.value)}
+              />
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={pullDifficulty}
+                onChange={(e) => setPullDifficulty(e.target.value)}
+              >
+                <option value="">难度：自动识别</option>
+                <option value="简单">简单</option>
+                <option value="中等">中等</option>
+                <option value="较难">较难</option>
+                <option value="困难">困难</option>
+              </select>
+              <input
+                type="number"
+                min={10}
+                max={5000}
+                className="input"
+                style={{ width: 90 }}
+                value={pullLimit}
+                onChange={(e) => setPullLimit(Math.max(10, Math.min(5000, Number(e.target.value) || 300)))}
+                title="最多拉取词数"
+              />
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={pullMode}
+                onChange={(e) => setPullMode(e.target.value as 'skip' | 'overwrite')}
+              >
+                <option value="skip">重复跳过</option>
+                <option value="overwrite">重复覆盖</option>
+              </select>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={pulling || (pullPreset === 'custom' && !pullCustomUrl.trim())}
+                onClick={() => void handlePullWordBank()}
+              >
+                <CloudDownload size={15} />
+                {pulling ? '拉取中...' : '拉取并导入'}
+              </button>
+            </div>
+          </div>
+
+          <div className="card">
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 8 }}>
             <h3 style={{ margin: 0, fontSize: 16 }}>批量导入单词</h3>
             <span className="badge badge-gray mono">POST /api/teacher/words/import</span>
@@ -796,6 +978,7 @@ export function TeacherPage() {
               </div>
             </div>
           )}
+          </div>
         </div>
       )}
 
@@ -980,7 +1163,7 @@ export function TeacherPage() {
                   value={wordSearch}
                   onChange={(e) => setWordSearch(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && void loadWords({ kw: wordSearch, page: 1 })}
-                  style={{ maxWidth: 260 }}
+                  style={{ maxWidth: 220 }}
                 />
                 <select
                   className="select"
@@ -996,6 +1179,40 @@ export function TeacherPage() {
                   {posOptions.map((p) => (
                     <option key={p} value={p}>
                       {p}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={wordSource}
+                  onChange={(e) => {
+                    const nextSrc = e.target.value
+                    setWordSource(nextSrc)
+                    void loadWords({ source: nextSrc, page: 1 })
+                  }}
+                >
+                  <option value="all">全部来源</option>
+                  {sourceOptions.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="select"
+                  style={{ width: 'auto' }}
+                  value={wordDifficulty}
+                  onChange={(e) => {
+                    const nextDiff = e.target.value
+                    setWordDifficulty(nextDiff)
+                    void loadWords({ difficulty: nextDiff, page: 1 })
+                  }}
+                >
+                  <option value="all">全部难度</option>
+                  {difficultyOptions.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
                     </option>
                   ))}
                 </select>
@@ -1152,6 +1369,31 @@ export function TeacherPage() {
                         >
                           {w.trans}
                         </div>
+                        {(w.source || w.difficulty) && (
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 2 }}>
+                            {w.source && (
+                              <span className="badge badge-gray" style={{ padding: '0 6px', fontSize: 10.5 }}>
+                                {w.source}
+                              </span>
+                            )}
+                            {w.difficulty && (
+                              <span
+                                className={`badge ${
+                                  w.difficulty === '简单'
+                                    ? 'badge-green'
+                                    : w.difficulty === '中等'
+                                      ? 'badge-blue'
+                                      : w.difficulty === '较难'
+                                        ? 'badge-amber'
+                                        : 'badge-red'
+                                }`}
+                                style={{ padding: '0 6px', fontSize: 10.5 }}
+                              >
+                                {w.difficulty}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </button>
                     )
                   })}

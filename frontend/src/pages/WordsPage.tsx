@@ -1,20 +1,37 @@
 import { Search } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { apiRequest, WordListResult } from '../api/client'
+import { apiRequest, WordListResult, WordTagsResult } from '../api/client'
+
+function difficultyBadge(diff?: string) {
+  switch (diff) {
+    case '简单':
+      return 'badge-green'
+    case '中等':
+      return 'badge-blue'
+    case '较难':
+      return 'badge-amber'
+    case '困难':
+      return 'badge-red'
+    default:
+      return 'badge-gray'
+  }
+}
 
 export function WordsPage() {
   const [q, setQ] = useState('')
   const [pos, setPos] = useState('all')
+  const [source, setSource] = useState('all')
+  const [difficulty, setDifficulty] = useState('all')
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('id_asc')
   const [page, setPage] = useState(1)
-  const [posList, setPosList] = useState<string[]>([])
+  const [tags, setTags] = useState<WordTagsResult>({ pos: [], sources: [], difficulties: [] })
   const [result, setResult] = useState<WordListResult>({ items: [], total: 0, page: 1, page_size: 30 })
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    apiRequest<string[]>('/api/words/pos').then((res) => {
-      if (res.ok && res.data) setPosList(res.data)
+    apiRequest<WordTagsResult>('/api/words/tags').then((res) => {
+      if (res.ok && res.data) setTags(res.data)
     })
   }, [])
 
@@ -23,6 +40,8 @@ export function WordsPage() {
     const params = new URLSearchParams({
       q,
       pos,
+      source,
+      difficulty,
       filter,
       sort,
       page: String(targetPage),
@@ -36,7 +55,7 @@ export function WordsPage() {
   useEffect(() => {
     void load(page)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pos, filter, sort, page])
+  }, [pos, source, difficulty, filter, sort, page])
 
   const totalPages = Math.max(1, Math.ceil(result.total / result.page_size))
 
@@ -45,7 +64,7 @@ export function WordsPage() {
       <div className="page-header">
         <div>
           <h1 className="page-title">所有单词</h1>
-          <p className="page-subtitle">共匹配 {result.total} 个单词，支持按关键词、词性、错题与分配范围筛选</p>
+          <p className="page-subtitle">共匹配 {result.total} 个单词，支持按关键词、词性、来源、难度与错题筛选</p>
         </div>
       </div>
 
@@ -53,7 +72,7 @@ export function WordsPage() {
         <div className="toolbar">
           <input
             className="input"
-            style={{ maxWidth: 240 }}
+            style={{ maxWidth: 220 }}
             placeholder="搜索英文或中文释义..."
             value={q}
             onChange={(e) => setQ(e.target.value)}
@@ -88,9 +107,41 @@ export function WordsPage() {
             }}
           >
             <option value="all">全部词性</option>
-            {posList.map((p) => (
+            {tags.pos.map((p) => (
               <option key={p} value={p}>
                 {p}
+              </option>
+            ))}
+          </select>
+          <select
+            className="select"
+            style={{ width: 'auto' }}
+            value={source}
+            onChange={(e) => {
+              setSource(e.target.value)
+              setPage(1)
+            }}
+          >
+            <option value="all">全部来源</option>
+            {tags.sources.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <select
+            className="select"
+            style={{ width: 'auto' }}
+            value={difficulty}
+            onChange={(e) => {
+              setDifficulty(e.target.value)
+              setPage(1)
+            }}
+          >
+            <option value="all">全部难度</option>
+            {tags.difficulties.map((d) => (
+              <option key={d} value={d}>
+                {d}
               </option>
             ))}
           </select>
@@ -145,7 +196,9 @@ export function WordsPage() {
                       <td>{w.pos ? <span className="badge badge-blue">{w.pos}</span> : '-'}</td>
                       <td>{w.trans}</td>
                       <td>
-                        <div className="row-actions">
+                        <div className="row-actions" style={{ flexWrap: 'wrap' }}>
+                          {w.source && <span className="badge badge-gray">{w.source}</span>}
+                          {w.difficulty && <span className={`badge ${difficultyBadge(w.difficulty)}`}>{w.difficulty}</span>}
                           {w.is_assigned && <span className="badge badge-amber">已分配</span>}
                           {w.mistake_times && w.mistake_times > 0 ? (
                             <span className="badge badge-red">错 {w.mistake_times} 次</span>

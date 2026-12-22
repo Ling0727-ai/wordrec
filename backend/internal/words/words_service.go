@@ -57,6 +57,14 @@ func (s *Service) List(q WordListQuery) (WordListResult, error) {
 		where = append(where, "LOWER(w.pos) = ?")
 		args = append(args, pos)
 	}
+	if src := strings.TrimSpace(q.Source); src != "" && src != "all" {
+		where = append(where, "w.source = ?")
+		args = append(args, src)
+	}
+	if diff := strings.TrimSpace(q.Difficulty); diff != "" && diff != "all" {
+		where = append(where, "w.difficulty = ?")
+		args = append(args, diff)
+	}
 
 	switch q.Filter {
 	case "mistakes":
@@ -117,7 +125,7 @@ func (s *Service) List(q WordListQuery) (WordListResult, error) {
 
 	offset := (q.Page - 1) * q.PageSize
 	selectSQL := fmt.Sprintf(`
-		SELECT w.id, w.word, w.trans, w.pos, w.created_at, COALESCE(m.times, 0), CASE WHEN a.wid IS NOT NULL THEN 1 ELSE 0 END
+		SELECT w.id, w.word, w.trans, w.pos, w.source, w.difficulty, w.created_at, COALESCE(m.times, 0), CASE WHEN a.wid IS NOT NULL THEN 1 ELSE 0 END
 		FROM words w
 		%s
 		WHERE %s
@@ -136,7 +144,7 @@ func (s *Service) List(q WordListQuery) (WordListResult, error) {
 	for rows.Next() {
 		var w Word
 		var assigned int
-		if err := rows.Scan(&w.ID, &w.Word, &w.Trans, &w.POS, &w.CreatedAt, &w.MistakeTimes, &assigned); err != nil {
+		if err := rows.Scan(&w.ID, &w.Word, &w.Trans, &w.POS, &w.Source, &w.Difficulty, &w.CreatedAt, &w.MistakeTimes, &assigned); err != nil {
 			return WordListResult{}, err
 		}
 		w.IsAssigned = assigned == 1
@@ -270,18 +278,19 @@ func (s *Service) importEntries(entries map[string]string, mode string) (ImportR
 		}
 
 		var existingID int64
+		diff := InferDifficulty(w, pos, "手动导入")
 		err := tx.QueryRow(`SELECT id FROM words WHERE LOWER(word) = LOWER(?)`, w).Scan(&existingID)
 		if errors.Is(err, sql.ErrNoRows) {
 			if _, err := tx.Exec(
-				`INSERT INTO words(word, trans, pos, created_at) VALUES (?, ?, ?, ?)`,
-				w, tr, pos, now,
+				`INSERT INTO words(word, trans, pos, source, difficulty, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+				w, tr, pos, "手动导入", diff, now,
 			); err != nil {
 				return ImportResult{}, err
 			}
 			res.Inserted++
 		} else if err == nil {
 			if overwrite {
-				if _, err := tx.Exec(`UPDATE words SET trans = ?, pos = ? WHERE id = ?`, tr, pos, existingID); err != nil {
+				if _, err := tx.Exec(`UPDATE words SET trans = ?, pos = ?, source = CASE WHEN source = '' THEN '手动导入' ELSE source END, difficulty = CASE WHEN difficulty = '' THEN ? ELSE difficulty END WHERE id = ?`, tr, pos, diff, existingID); err != nil {
 					return ImportResult{}, err
 				}
 				res.Updated++
@@ -295,4 +304,39 @@ func (s *Service) importEntries(entries map[string]string, mode string) (ImportR
 		return ImportResult{}, err
 	}
 	return res, nil
+}
+
+func (s *Service) importCSVWithMeta(content, mode, source, difficulty string, limit int) (ImportResult, error) {
+	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(content, "\uFEFF")))
+	r.FieldsPerRecord = -1
+	r.TrimLeadingSpace = true
+
+	entries := make(map[string]string)
+	rowIdx := 0
+	for {
+		rec, err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return ImportResult{}, fmt.Errorf("CSV 解析失败: %w", err)
+		}
+		rowIdx++
+		if len(rec) < 2 {
+			continue
+		}
+		w := strings.TrimSpace(rec[0])
+		tr := strings.TrimSpace(strings.Join(rec[1:], ","))
+		if rowIdx == 1 && (strings.EqualFold(w, "word") || strings.EqualFold(w, "单词")) {
+			continue
+		}
+		if w == "" {
+			continue
+		}
+		entries[w] = tr
+		if limit > 0 && len(entries) >= limit {
+			break
+		}
+	}
+	return s.importEntriesWithMeta(entries, mode, source, difficulty)
 }

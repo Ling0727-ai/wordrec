@@ -37,6 +37,8 @@ func (h *Handler) List(c *gin.Context) {
 	res, err := h.svc.List(WordListQuery{
 		Query:            c.Query("q"),
 		POS:              c.Query("pos"),
+		Source:           c.Query("source"),
+		Difficulty:       c.Query("difficulty"),
 		Filter:           c.DefaultQuery("filter", "all"),
 		Sort:             c.DefaultQuery("sort", "id_asc"),
 		Page:             page,
@@ -58,6 +60,42 @@ func (h *Handler) ListPOS(c *gin.Context) {
 		return
 	}
 	httpx.OK(c, items)
+}
+
+func (h *Handler) ListTags(c *gin.Context) {
+	tags, err := h.svc.ListTags()
+	if err != nil {
+		httpx.InternalError(c, "获取词库标签失败")
+		return
+	}
+	httpx.OK(c, tags)
+}
+
+func (h *Handler) ListPresets(c *gin.Context) {
+	httpx.OK(c, WordBankPresets)
+}
+
+func (h *Handler) PullWordBank(c *gin.Context) {
+	var req PullWordBankRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	res, err := h.svc.PullWordBank(req)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, res)
+}
+
+func (h *Handler) AutoTag(c *gin.Context) {
+	res, err := h.svc.AutoTagMissingWords()
+	if err != nil {
+		httpx.InternalError(c, "自动标注标签失败")
+		return
+	}
+	httpx.OK(c, res)
 }
 
 func (h *Handler) Import(c *gin.Context) {

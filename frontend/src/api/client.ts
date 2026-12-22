@@ -24,9 +24,25 @@ export interface Word {
   word: string
   trans: string
   pos: string
+  source?: string
+  difficulty?: string
   created_at: string
   mistake_times?: number
   is_assigned?: boolean
+}
+
+export interface WordTagsResult {
+  pos: string[]
+  sources: string[]
+  difficulties: string[]
+}
+
+export interface WordBankPreset {
+  key: string
+  name: string
+  source: string
+  difficulty: string
+  url: string
 }
 
 export interface WordListResult {

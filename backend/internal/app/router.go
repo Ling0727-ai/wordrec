@@ -60,6 +60,7 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 			// Shared word bank browsing
 			authed.GET("/words", wordsH.List)
 			authed.GET("/words/pos", wordsH.ListPOS)
+			authed.GET("/words/tags", wordsH.ListTags)
 
 			// Student study endpoints
 			studyGroup := authed.Group("/study")
@@ -80,6 +81,9 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/students", teacherH.Students)
 				teacherGroup.GET("/students/:id", teacherH.StudentDetail)
 				teacherGroup.POST("/words/import", wordsH.Import)
+				teacherGroup.GET("/words/presets", wordsH.ListPresets)
+				teacherGroup.POST("/words/pull", wordsH.PullWordBank)
+				teacherGroup.POST("/words/auto-tag", wordsH.AutoTag)
 				teacherGroup.POST("/invites", teacherH.GenerateInvites)
 				teacherGroup.GET("/invites", teacherH.ListInvites)
 				teacherGroup.POST("/assignments", teacherH.CreateAssignment)

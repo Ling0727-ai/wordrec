@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS words (
 	word TEXT NOT NULL UNIQUE,
 	trans TEXT NOT NULL,
 	pos TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	difficulty TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL
 );
 
@@ -198,7 +200,20 @@ CREATE INDEX IF NOT EXISTS idx_auto_daily_tasks_student ON auto_daily_tasks(stud
 CREATE INDEX IF NOT EXISTS idx_webhook_configs_owner ON webhook_configs(owner_id, is_active);
 `
 	_, err := db.Exec(schema)
-	return err
+	if err != nil {
+		return err
+	}
+
+	// Idempotent column migrations for existing databases.
+	for _, col := range []string{
+		`ALTER TABLE words ADD COLUMN source TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE words ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''`,
+	} {
+		_, _ = db.Exec(col)
+	}
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_words_source ON words(source)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_words_difficulty ON words(difficulty)`)
+	return nil
 }
 
 func seedDefaults(db *sql.DB, cfg Config) error {

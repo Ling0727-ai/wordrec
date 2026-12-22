@@ -6,20 +6,51 @@ type Word struct {
 	Word         string `json:"word"`
 	Trans        string `json:"trans"`
 	POS          string `json:"pos"`
+	Source       string `json:"source"`
+	Difficulty   string `json:"difficulty"`
 	CreatedAt    string `json:"created_at"`
 	MistakeTimes int    `json:"mistake_times,omitempty"`
 	IsAssigned   bool   `json:"is_assigned,omitempty"`
 }
 
 type WordListQuery struct {
-	Query      string
-	POS        string
-	Filter     string // "all" | "mistakes" | "assigned" | "clean"
-	Sort       string // "id_asc" | "id_desc" | "word_asc" | "mistakes_desc"
+	Query            string
+	POS              string
+	Source           string
+	Difficulty       string
+	Filter           string // "all" | "mistakes" | "assigned" | "clean"
+	Sort             string // "id_asc" | "id_desc" | "word_asc" | "mistakes_desc" | "random"
 	Page             int
 	PageSize         int
 	StudentUID       int64
 	ExcludeStudiedBy []int64
+}
+
+type WordTagsResult struct {
+	POS          []string `json:"pos"`
+	Sources      []string `json:"sources"`
+	Difficulties []string `json:"difficulties"`
+}
+
+type WordBankPreset struct {
+	Key        string `json:"key"`
+	Name       string `json:"name"`
+	Source     string `json:"source"`
+	Difficulty string `json:"difficulty"`
+	URL        string `json:"url"`
+}
+
+type PullWordBankRequest struct {
+	PresetKey  string `json:"preset_key"`
+	URL        string `json:"url"`
+	Source     string `json:"source"`
+	Difficulty string `json:"difficulty"`
+	Mode       string `json:"mode"` // "skip" | "overwrite"
+	Limit      int    `json:"limit"`
+}
+
+type AutoTagResult struct {
+	Updated int `json:"updated"`
 }
 
 type WordListResult struct {

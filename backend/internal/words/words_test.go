@@ -53,6 +53,8 @@ func TestImportCSV(t *testing.T) {
 			word TEXT NOT NULL UNIQUE,
 			trans TEXT NOT NULL,
 			pos TEXT NOT NULL DEFAULT '',
+			source TEXT NOT NULL DEFAULT '',
+			difficulty TEXT NOT NULL DEFAULT '',
 			created_at TEXT NOT NULL
 		);
 	`)
@@ -76,5 +78,23 @@ func TestImportCSV(t *testing.T) {
 	}
 	if len(res.Rejected) != 2 {
 		t.Fatalf("expected 2 rejected, got %d (%+v)", len(res.Rejected), res.Rejected)
+	}
+}
+
+func TestInferSourceAndDifficulty(t *testing.T) {
+	if got := InferSourceFromURL("https://example.com/3-CET4-order.json"); got != "CET-4" {
+		t.Fatalf("expected CET-4, got %s", got)
+	}
+	if got := InferSourceFromURL("https://example.com/toefl.json"); got != "TOEFL" {
+		t.Fatalf("expected TOEFL, got %s", got)
+	}
+	if got := InferDifficulty("abandon", "v.", "CET-4"); got != DiffMedium {
+		t.Fatalf("expected %s, got %s", DiffMedium, got)
+	}
+	if got := InferDifficulty("ephemeral", "adj.", "SAT"); got != DiffExpert {
+		t.Fatalf("expected %s, got %s", DiffExpert, got)
+	}
+	if got := InferDifficulty("cat", "n.", "网络导入"); got != DiffEasy {
+		t.Fatalf("expected %s, got %s", DiffEasy, got)
 	}
 }
