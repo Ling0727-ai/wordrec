@@ -40,6 +40,8 @@ export function TeacherPage() {
     }
   })
   const [autoPos, setAutoPos] = useState('all')
+  const [autoSource, setAutoSource] = useState('all')
+  const [autoDifficulty, setAutoDifficulty] = useState('all')
   const [autoExcludeStudied, setAutoExcludeStudied] = useState(true)
   const [words, setWords] = useState<Word[]>([])
   const [wordTotal, setWordTotal] = useState(0)
@@ -426,6 +428,8 @@ export function TeacherPage() {
         title_prefix: autoTitlePrefix,
         word_count: autoWordCount,
         pos: autoPos === 'all' ? '' : autoPos,
+        source: autoSource === 'all' ? '' : autoSource,
+        difficulty: autoDifficulty === 'all' ? '' : autoDifficulty,
         exclude_studied: autoExcludeStudied,
         timezone: autoTimezone,
       }),
@@ -1558,6 +1562,32 @@ export function TeacherPage() {
                   </option>
                 ))}
               </select>
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={autoSource}
+                onChange={(e) => setAutoSource(e.target.value)}
+              >
+                <option value="all">全部词库来源</option>
+                {sourceOptions.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+              <select
+                className="select"
+                style={{ width: 'auto' }}
+                value={autoDifficulty}
+                onChange={(e) => setAutoDifficulty(e.target.value)}
+              >
+                <option value="all">全部难度</option>
+                {difficultyOptions.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
               <label
                 style={{
                   display: 'inline-flex',
@@ -1601,8 +1631,27 @@ export function TeacherPage() {
                           {t.title_prefix} · <strong>{t.word_count} 词/天</strong>
                         </td>
                         <td style={{ fontSize: 12 }}>
-                          {t.pos ? <span className="badge badge-blue">{t.pos}</span> : '全部'}{' '}
-                          {t.exclude_studied ? '· 忽略已背' : ''}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+                            {t.pos ? <span className="badge badge-blue">{t.pos}</span> : null}
+                            {t.source ? <span className="badge badge-gray">{t.source}</span> : null}
+                            {t.difficulty ? (
+                              <span
+                                className={`badge ${
+                                  t.difficulty === '简单'
+                                    ? 'badge-green'
+                                    : t.difficulty === '中等'
+                                      ? 'badge-blue'
+                                      : t.difficulty === '较难'
+                                        ? 'badge-amber'
+                                        : 'badge-red'
+                                }`}
+                              >
+                                {t.difficulty}
+                              </span>
+                            ) : null}
+                            {!t.pos && !t.source && !t.difficulty && <span>全部范围</span>}
+                            {t.exclude_studied ? <span style={{ color: 'var(--text-muted)' }}>· 忽略已背</span> : null}
+                          </div>
                         </td>
                         <td className="mono" style={{ fontSize: 12 }}>{t.timezone}</td>
                         <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>

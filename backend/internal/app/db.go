@@ -165,6 +165,8 @@ CREATE TABLE IF NOT EXISTS auto_daily_tasks (
 	title_prefix TEXT NOT NULL,
 	word_count INTEGER NOT NULL DEFAULT 20,
 	pos TEXT NOT NULL DEFAULT '',
+	source TEXT NOT NULL DEFAULT '',
+	difficulty TEXT NOT NULL DEFAULT '',
 	exclude_studied INTEGER NOT NULL DEFAULT 1,
 	timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
 	is_active INTEGER NOT NULL DEFAULT 1,
@@ -208,6 +210,8 @@ CREATE INDEX IF NOT EXISTS idx_webhook_configs_owner ON webhook_configs(owner_id
 	for _, col := range []string{
 		`ALTER TABLE words ADD COLUMN source TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE words ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE auto_daily_tasks ADD COLUMN source TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE auto_daily_tasks ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''`,
 	} {
 		_, _ = db.Exec(col)
 	}

@@ -425,7 +425,7 @@ func (s *Service) generateDailyTaskFromRule(
 	ruleID, teacherID, studentID int64,
 	titlePrefix string,
 	wordCount int,
-	pos string,
+	pos, source, difficulty string,
 	excludeStudied bool,
 	timezone string,
 	lastGeneratedDate string,
@@ -447,6 +447,14 @@ func (s *Service) generateDailyTaskFromRule(
 		}
 		where = append(where, "LOWER(w.pos) = ?")
 		args = append(args, p)
+	}
+	if src := strings.TrimSpace(source); src != "" && src != "all" {
+		where = append(where, "w.source = ?")
+		args = append(args, src)
+	}
+	if diff := strings.TrimSpace(difficulty); diff != "" && diff != "all" {
+		where = append(where, "w.difficulty = ?")
+		args = append(args, diff)
 	}
 	if excludeStudied {
 		where = append(where, "NOT EXISTS (SELECT 1 FROM word_memory wm WHERE wm.wid = w.id AND wm.uid = ?)")
@@ -519,7 +527,7 @@ func (s *Service) generateDailyTaskFromRule(
 // EnsureDailyTasksForStudent generates today's assignments for all active auto-daily rules of a student.
 func (s *Service) EnsureDailyTasksForStudent(studentID int64) {
 	rows, err := s.db.Query(`
-		SELECT id, teacher_id, student_id, title_prefix, word_count, pos, exclude_studied, timezone, last_generated_date
+		SELECT id, teacher_id, student_id, title_prefix, word_count, pos, source, difficulty, exclude_studied, timezone, last_generated_date
 		FROM auto_daily_tasks
 		WHERE student_id = ? AND is_active = 1
 	`, studentID)
@@ -527,17 +535,17 @@ func (s *Service) EnsureDailyTasksForStudent(studentID int64) {
 		return
 	}
 	type rule struct {
-		id, teacherID, studentID int64
-		titlePrefix, pos, tz     string
-		lastDate                 string
-		wordCount                int
-		excludeStudied           bool
+		id, teacherID, studentID         int64
+		titlePrefix, pos, source, diff   string
+		tz, lastDate                     string
+		wordCount                        int
+		excludeStudied                   bool
 	}
 	rules := make([]rule, 0)
 	for rows.Next() {
 		var r rule
 		var ex int
-		if err := rows.Scan(&r.id, &r.teacherID, &r.studentID, &r.titlePrefix, &r.wordCount, &r.pos, &ex, &r.tz, &r.lastDate); err == nil {
+		if err := rows.Scan(&r.id, &r.teacherID, &r.studentID, &r.titlePrefix, &r.wordCount, &r.pos, &r.source, &r.diff, &ex, &r.tz, &r.lastDate); err == nil {
 			r.excludeStudied = ex == 1
 			rules = append(rules, r)
 		}
@@ -545,7 +553,7 @@ func (s *Service) EnsureDailyTasksForStudent(studentID int64) {
 	_ = rows.Close()
 
 	for _, r := range rules {
-		_, _ = s.generateDailyTaskFromRule(r.id, r.teacherID, r.studentID, r.titlePrefix, r.wordCount, r.pos, r.excludeStudied, r.tz, r.lastDate)
+		_, _ = s.generateDailyTaskFromRule(r.id, r.teacherID, r.studentID, r.titlePrefix, r.wordCount, r.pos, r.source, r.diff, r.excludeStudied, r.tz, r.lastDate)
 	}
 }
 
@@ -572,6 +580,14 @@ func (s *Service) CreateAutoDailyTasks(teacherID int64, req CreateAutoDailyTaskR
 	if pos == "all" {
 		pos = ""
 	}
+	source := strings.TrimSpace(req.Source)
+	if source == "all" {
+		source = ""
+	}
+	difficulty := strings.TrimSpace(req.Difficulty)
+	if difficulty == "all" {
+		difficulty = ""
+	}
 	excludeStudied := true
 	if req.ExcludeStudied != nil {
 		excludeStudied = *req.ExcludeStudied
@@ -589,14 +605,14 @@ func (s *Service) CreateAutoDailyTasks(teacherID int64, req CreateAutoDailyTaskR
 			return nil, fmt.Errorf("学生 ID %d 不存在", sid)
 		}
 		res, err := s.db.Exec(`
-			INSERT INTO auto_daily_tasks(teacher_id, student_id, title_prefix, word_count, pos, exclude_studied, timezone, is_active, last_generated_date, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, 1, '', ?, ?)
-		`, teacherID, sid, prefix, wordCount, pos, excludeInt, tz, now, now)
+			INSERT INTO auto_daily_tasks(teacher_id, student_id, title_prefix, word_count, pos, source, difficulty, exclude_studied, timezone, is_active, last_generated_date, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '', ?, ?)
+		`, teacherID, sid, prefix, wordCount, pos, source, difficulty, excludeInt, tz, now, now)
 		if err != nil {
 			return nil, err
 		}
 		id, _ := res.LastInsertId()
-		_, _ = s.generateDailyTaskFromRule(id, teacherID, sid, prefix, wordCount, pos, excludeStudied, tz, "")
+		_, _ = s.generateDailyTaskFromRule(id, teacherID, sid, prefix, wordCount, pos, source, difficulty, excludeStudied, tz, "")
 		var lastDate string
 		_ = s.db.QueryRow(`SELECT last_generated_date FROM auto_daily_tasks WHERE id = ?`, id).Scan(&lastDate)
 		created = append(created, AutoDailyTaskItem{
@@ -606,6 +622,8 @@ func (s *Service) CreateAutoDailyTasks(teacherID int64, req CreateAutoDailyTaskR
 			TitlePrefix:       prefix,
 			WordCount:         wordCount,
 			POS:               pos,
+			Source:            source,
+			Difficulty:        difficulty,
 			ExcludeStudied:    excludeStudied,
 			Timezone:          tz,
 			IsActive:          true,
@@ -618,7 +636,7 @@ func (s *Service) CreateAutoDailyTasks(teacherID int64, req CreateAutoDailyTaskR
 
 func (s *Service) ListAutoDailyTasks(teacherID int64, isAdmin bool) ([]AutoDailyTaskItem, error) {
 	base := `
-		SELECT t.id, t.student_id, u.name, t.title_prefix, t.word_count, t.pos, t.exclude_studied, t.timezone, t.is_active, t.last_generated_date, t.created_at
+		SELECT t.id, t.student_id, u.name, t.title_prefix, t.word_count, t.pos, t.source, t.difficulty, t.exclude_studied, t.timezone, t.is_active, t.last_generated_date, t.created_at
 		FROM auto_daily_tasks t
 		INNER JOIN users u ON u.id = t.student_id
 	`
@@ -640,7 +658,7 @@ func (s *Service) ListAutoDailyTasks(teacherID int64, isAdmin bool) ([]AutoDaily
 		var ex, active int
 		if err := rows.Scan(
 			&it.ID, &it.StudentID, &it.StudentName, &it.TitlePrefix,
-			&it.WordCount, &it.POS, &ex, &it.Timezone, &active, &it.LastGeneratedDate, &it.CreatedAt,
+			&it.WordCount, &it.POS, &it.Source, &it.Difficulty, &ex, &it.Timezone, &active, &it.LastGeneratedDate, &it.CreatedAt,
 		); err != nil {
 			return nil, err
 		}

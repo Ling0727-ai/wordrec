@@ -93,6 +93,8 @@ type CreateAutoDailyTaskRequest struct {
 	TitlePrefix    string  `json:"title_prefix"`
 	WordCount      int     `json:"word_count"`
 	POS            string  `json:"pos"`
+	Source         string  `json:"source"`
+	Difficulty     string  `json:"difficulty"`
 	ExcludeStudied *bool   `json:"exclude_studied"`
 	Timezone       string  `json:"timezone"`
 }
@@ -108,6 +110,8 @@ type AutoDailyTaskItem struct {
 	TitlePrefix       string `json:"title_prefix"`
 	WordCount         int    `json:"word_count"`
 	POS               string `json:"pos"`
+	Source            string `json:"source"`
+	Difficulty        string `json:"difficulty"`
 	ExcludeStudied    bool   `json:"exclude_studied"`
 	Timezone          string `json:"timezone"`
 	IsActive          bool   `json:"is_active"`

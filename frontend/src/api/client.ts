@@ -208,6 +208,8 @@ export interface AutoDailyTaskItem {
   title_prefix: string
   word_count: number
   pos: string
+  source?: string
+  difficulty?: string
   exclude_studied: boolean
   timezone: string
   is_active: boolean
