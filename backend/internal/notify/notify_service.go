@@ -10,6 +10,8 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,6 +30,20 @@ func NewService(db *sql.DB) *Service {
 			Timeout: 8 * time.Second,
 		},
 	}
+}
+
+var botTokenPattern = regexp.MustCompile(`^\d+:[A-Za-z0-9_-]{20,}$`)
+
+// normalizeBotToken trims whitespace and an optional accidental leading "bot" prefix.
+func normalizeBotToken(tok string) string {
+	t := strings.TrimSpace(tok)
+	if strings.HasPrefix(strings.ToLower(t), "bot") && len(t) > 3 {
+		rest := t[3:]
+		if botTokenPattern.MatchString(rest) {
+			return rest
+		}
+	}
+	return t
 }
 
 func maskToken(tok string) string {
@@ -126,16 +142,19 @@ func (s *Service) Create(ownerID int64, req CreateWebhookRequest) (WebhookConfig
 	}
 
 	urlStr := strings.TrimSpace(req.URL)
-	botToken := strings.TrimSpace(req.BotToken)
+	botToken := normalizeBotToken(req.BotToken)
 	chatID := strings.TrimSpace(req.ChatID)
 
 	switch channel {
 	case ChannelTelegram:
 		if botToken == "" {
-			return WebhookConfig{}, errors.New("请填写 Telegram Bot Token")
+			return WebhookConfig{}, errors.New("请填写 @BotFather 生成的 HTTP API Token")
+		}
+		if !botTokenPattern.MatchString(botToken) {
+			return WebhookConfig{}, errors.New("Bot Token 格式不正确，应类似 123456789:AAH...（来自 @BotFather，不要包含 bot 前缀或多余空格）")
 		}
 		if chatID == "" {
-			return WebhookConfig{}, errors.New("请填写 Telegram Chat ID")
+			return WebhookConfig{}, errors.New("请填写接收消息的 Chat ID（可点击「获取 Chat ID」自动识别）")
 		}
 		urlStr = ""
 	case ChannelGeneric:
@@ -321,6 +340,8 @@ func (s *Service) deliver(channel, urlStr, botToken, chatID string, payload Even
 }
 
 func (s *Service) sendTelegram(botToken, chatID, htmlText string) error {
+	botToken = normalizeBotToken(botToken)
+	chatID = strings.TrimSpace(chatID)
 	endpoint := fmt.Sprintf("https://api.telegram.org/bot%s/sendMessage", botToken)
 	bodyBytes, err := json.Marshal(map[string]any{
 		"chat_id":    chatID,
@@ -341,17 +362,154 @@ func (s *Service) sendTelegram(botToken, chatID, htmlText string) error {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("Telegram 返回错误 (%d): %s", resp.StatusCode, string(raw))
-	}
 	var tgResp struct {
 		OK          bool   `json:"ok"`
 		Description string `json:"description"`
 	}
-	if err := json.Unmarshal(raw, &tgResp); err == nil && !tgResp.OK {
-		return fmt.Errorf("Telegram API 错误: %s", tgResp.Description)
+	_ = json.Unmarshal(raw, &tgResp)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !tgResp.OK {
+		desc := strings.TrimSpace(tgResp.Description)
+		switch {
+		case strings.Contains(strings.ToLower(desc), "unauthorized"):
+			return errors.New("Bot Token 无效或已被撤销，请重新从 @BotFather 获取")
+		case strings.Contains(strings.ToLower(desc), "chat not found"):
+			return errors.New("未找到该 Chat ID，请先向 Bot 发送 /start 或将其加入对应群组后再试")
+		case strings.Contains(strings.ToLower(desc), "bot was blocked"):
+			return errors.New("Bot 已被该用户拉黑/停用，请在 Telegram 中重新启用")
+		}
+		if desc != "" {
+			return fmt.Errorf("Telegram 返回错误 (%d): %s", resp.StatusCode, desc)
+		}
+		return fmt.Errorf("Telegram 返回错误 (%d): %s", resp.StatusCode, string(raw))
 	}
 	return nil
+}
+
+// DiscoverTelegramChats verifies a @BotFather token via getMe and lists recent chats from getUpdates.
+func (s *Service) DiscoverTelegramChats(rawToken string) (DiscoverTelegramChatsResult, error) {
+	token := normalizeBotToken(rawToken)
+	if token == "" {
+		return DiscoverTelegramChatsResult{}, errors.New("请先填写 @BotFather 生成的 Bot Token")
+	}
+	if !botTokenPattern.MatchString(token) {
+		return DiscoverTelegramChatsResult{}, errors.New("Bot Token 格式不正确，应类似 123456789:AAH...")
+	}
+
+	// 1. Verify token with getMe
+	meResp, err := s.client.Get(fmt.Sprintf("https://api.telegram.org/bot%s/getMe", token))
+	if err != nil {
+		return DiscoverTelegramChatsResult{}, fmt.Errorf("连接 Telegram API 失败: %w", err)
+	}
+	defer meResp.Body.Close()
+	meRaw, _ := io.ReadAll(io.LimitReader(meResp.Body, 4096))
+	var meData struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+		Result      struct {
+			Username  string `json:"username"`
+			FirstName string `json:"first_name"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(meRaw, &meData); err != nil || !meData.OK {
+		if strings.Contains(strings.ToLower(meData.Description), "unauthorized") {
+			return DiscoverTelegramChatsResult{}, errors.New("Bot Token 无效，请检查是否完整复制了 @BotFather 的 HTTP API Token")
+		}
+		if meData.Description != "" {
+			return DiscoverTelegramChatsResult{}, fmt.Errorf("验证 Token 失败: %s", meData.Description)
+		}
+		return DiscoverTelegramChatsResult{}, fmt.Errorf("验证 Token 失败 (%d)", meResp.StatusCode)
+	}
+
+	out := DiscoverTelegramChatsResult{
+		BotUsername: meData.Result.Username,
+		BotName:     meData.Result.FirstName,
+		Chats:       make([]TelegramChatOption, 0),
+	}
+
+	// 2. Fetch recent updates to extract chat IDs
+	updResp, err := s.client.Get(fmt.Sprintf("https://api.telegram.org/bot%s/getUpdates?limit=50", token))
+	if err != nil {
+		return out, nil
+	}
+	defer updResp.Body.Close()
+	updRaw, _ := io.ReadAll(io.LimitReader(updResp.Body, 1<<20))
+	var updData struct {
+		OK     bool `json:"ok"`
+		Result []struct {
+			Message *struct {
+				Chat struct {
+					ID        int64  `json:"id"`
+					Type      string `json:"type"`
+					Title     string `json:"title"`
+					Username  string `json:"username"`
+					FirstName string `json:"first_name"`
+					LastName  string `json:"last_name"`
+				} `json:"chat"`
+			} `json:"message"`
+			ChannelPost *struct {
+				Chat struct {
+					ID       int64  `json:"id"`
+					Type     string `json:"type"`
+					Title    string `json:"title"`
+					Username string `json:"username"`
+				} `json:"chat"`
+			} `json:"channel_post"`
+			MyChatMember *struct {
+				Chat struct {
+					ID        int64  `json:"id"`
+					Type      string `json:"type"`
+					Title     string `json:"title"`
+					Username  string `json:"username"`
+					FirstName string `json:"first_name"`
+				} `json:"chat"`
+			} `json:"my_chat_member"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(updRaw, &updData); err != nil || !updData.OK {
+		return out, nil
+	}
+
+	seen := make(map[string]struct{})
+	addChat := func(id int64, typ, title, username, firstName, lastName string) {
+		idStr := strconv.FormatInt(id, 10)
+		if _, ok := seen[idStr]; ok {
+			return
+		}
+		seen[idStr] = struct{}{}
+		display := strings.TrimSpace(title)
+		if display == "" {
+			display = strings.TrimSpace(firstName + " " + lastName)
+		}
+		if display == "" && username != "" {
+			display = "@" + username
+		}
+		if display == "" {
+			display = "Chat " + idStr
+		}
+		out.Chats = append(out.Chats, TelegramChatOption{
+			ChatID:   idStr,
+			Title:    display,
+			Type:     typ,
+			Username: username,
+		})
+	}
+
+	for _, u := range updData.Result {
+		if u.Message != nil {
+			c := u.Message.Chat
+			addChat(c.ID, c.Type, c.Title, c.Username, c.FirstName, c.LastName)
+		}
+		if u.ChannelPost != nil {
+			c := u.ChannelPost.Chat
+			addChat(c.ID, c.Type, c.Title, c.Username, "", "")
+		}
+		if u.MyChatMember != nil {
+			c := u.MyChatMember.Chat
+			addChat(c.ID, c.Type, c.Title, c.Username, c.FirstName, "")
+		}
+	}
+
+	return out, nil
 }
 
 func (s *Service) sendGeneric(urlStr string, payload EventPayload) error {

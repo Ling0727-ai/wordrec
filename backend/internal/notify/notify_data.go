@@ -36,6 +36,23 @@ type UpdateWebhookRequest struct {
 	Events   []string `json:"events"`
 }
 
+type DiscoverTelegramChatsRequest struct {
+	BotToken string `json:"bot_token"`
+}
+
+type TelegramChatOption struct {
+	ChatID   string `json:"chat_id"`
+	Title    string `json:"title"`
+	Type     string `json:"type"` // "private" | "group" | "supergroup" | "channel"
+	Username string `json:"username,omitempty"`
+}
+
+type DiscoverTelegramChatsResult struct {
+	BotUsername string               `json:"bot_username"`
+	BotName     string               `json:"bot_name"`
+	Chats       []TelegramChatOption `json:"chats"`
+}
+
 type EventPayload struct {
 	Event     string         `json:"event"`
 	Title     string         `json:"title"`

@@ -1,4 +1,4 @@
-import { Bell, Send, Trash2 } from 'lucide-react'
+import { Bell, CheckCircle2, Search, Send, Trash2 } from 'lucide-react'
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { apiRequest, WebhookConfig } from '../api/client'
 
@@ -8,9 +8,36 @@ const WEBHOOK_EVENTS = [
   { key: 'invite_generated', label: '批量邀请码生成' },
 ]
 
+interface TelegramChatOption {
+  chat_id: string
+  title: string
+  type: string
+  username?: string
+}
+
+interface DiscoverTelegramChatsResult {
+  bot_username: string
+  bot_name: string
+  chats: TelegramChatOption[]
+}
+
 interface WebhookPanelProps {
   apiBase: '/api/teacher/webhooks' | '/api/admin/webhooks'
   description?: string
+}
+
+function chatTypeLabel(typ: string) {
+  switch (typ) {
+    case 'private':
+      return '私聊'
+    case 'group':
+    case 'supergroup':
+      return '群组'
+    case 'channel':
+      return '频道'
+    default:
+      return typ
+  }
 }
 
 export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
@@ -21,6 +48,9 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
   const [whToken, setWhToken] = useState('')
   const [whChatId, setWhChatId] = useState('')
   const [whEvents, setWhEvents] = useState<string[]>(['assignment_created', 'daily_task_generated'])
+  const [discovering, setDiscovering] = useState(false)
+  const [botInfo, setBotInfo] = useState<{ username: string; name: string } | null>(null)
+  const [discoveredChats, setDiscoveredChats] = useState<TelegramChatOption[] | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [testingId, setTestingId] = useState<number | null>(null)
   const [msg, setMsg] = useState('')
@@ -37,6 +67,40 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
 
   const toggleEvent = (key: string) => {
     setWhEvents((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]))
+  }
+
+  const handleDiscoverChats = async () => {
+    setMsg('')
+    setErr('')
+    if (!whToken.trim()) {
+      setErr('请先填入 @BotFather 生成的 HTTP API Token')
+      return
+    }
+    setDiscovering(true)
+    const res = await apiRequest<DiscoverTelegramChatsResult>(`${apiBase}/telegram/chats`, {
+      method: 'POST',
+      body: JSON.stringify({ bot_token: whToken }),
+    })
+    setDiscovering(false)
+    if (res.ok && res.data) {
+      setBotInfo({ username: res.data.bot_username, name: res.data.bot_name })
+      setDiscoveredChats(res.data.chats)
+      if (!whName.trim() && res.data.bot_name) {
+        setWhName(`${res.data.bot_name} (@${res.data.bot_username})`)
+      }
+      if (res.data.chats.length === 1 && !whChatId.trim()) {
+        setWhChatId(res.data.chats[0].chat_id)
+        setMsg(`已验证 @${res.data.bot_username} 并自动填入 Chat ID：${res.data.chats[0].chat_id}`)
+      } else if (res.data.chats.length > 0) {
+        setMsg(`已验证 @${res.data.bot_username}，请从下方选择要接收通知的会话`)
+      } else {
+        setMsg(`已验证 @${res.data.bot_username}，但暂未收到消息。请先在 Telegram 给 @${res.data.bot_username} 发送 /start 或将其拉入群组，再重新点击获取`)
+      }
+    } else {
+      setBotInfo(null)
+      setDiscoveredChats(null)
+      setErr(res.error || '验证 Bot Token 失败')
+    }
   }
 
   const handleCreate = async (e: FormEvent) => {
@@ -57,11 +121,13 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
     })
     setSubmitting(false)
     if (res.ok && res.data) {
-      setMsg(`已添加「${res.data.name}」，可点击「测试」验证连通性`)
+      setMsg(`已添加「${res.data.name}」，可点击下方「测试」验证连通性`)
       setWhName('')
       setWhUrl('')
       setWhToken('')
       setWhChatId('')
+      setBotInfo(null)
+      setDiscoveredChats(null)
       void load()
     } else {
       setErr(res.error || '添加失败')
@@ -115,23 +181,13 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
       {msg && <div className="alert alert-success">{msg}</div>}
 
       <div className="card">
-        <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>配置 Telegram Bot / Webhook 通知</h3>
+        <h3 style={{ margin: '0 0 6px', fontSize: 16 }}>配置 Telegram Bot（@BotFather）/ Webhook</h3>
         <p style={{ margin: '0 0 14px', fontSize: 13, color: 'var(--text-muted)' }}>
-          {description ||
-            '支持接入 Telegram Bot（在 @BotFather 创建机器人获取 Token，并填入接收消息的 Chat ID）或任意兼容 JSON 的 HTTP Webhook。'}
+          {description || '支持使用 Telegram @BotFather 创建的机器人接收任务通知，或接入通用 HTTP Webhook。'}
         </p>
+
         <form onSubmit={handleCreate}>
           <div className="grid-2" style={{ marginBottom: 12 }}>
-            <div className="field" style={{ marginBottom: 0 }}>
-              <label>名称</label>
-              <input
-                className="input"
-                value={whName}
-                onChange={(e) => setWhName(e.target.value)}
-                placeholder="例如：我的 Telegram 通知 Bot"
-                required
-              />
-            </div>
             <div className="field" style={{ marginBottom: 0 }}>
               <label>通道类型</label>
               <select
@@ -139,36 +195,104 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
                 value={whChannel}
                 onChange={(e) => setWhChannel(e.target.value as 'telegram' | 'generic')}
               >
-                <option value="telegram">Telegram Bot</option>
+                <option value="telegram">Telegram Bot（@BotFather）</option>
                 <option value="generic">通用 Webhook (POST JSON)</option>
               </select>
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>备注名称</label>
+              <input
+                className="input"
+                value={whName}
+                onChange={(e) => setWhName(e.target.value)}
+                placeholder="例如：我的 Telegram 通知 Bot（获取后可自动填）"
+                required
+              />
             </div>
           </div>
 
           {whChannel === 'telegram' ? (
-            <div className="grid-2" style={{ marginBottom: 12 }}>
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label>Telegram Bot Token</label>
-                <input
-                  className="input mono"
-                  type="password"
-                  value={whToken}
-                  onChange={(e) => setWhToken(e.target.value)}
-                  placeholder="123456789:AAH..."
-                  required
-                />
+            <>
+              <div
+                style={{
+                  marginBottom: 12,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                  background: 'var(--surface-subtle)',
+                  fontSize: 12.5,
+                  color: 'var(--text-secondary)',
+                  lineHeight: 1.6,
+                }}
+              >
+                <strong>@BotFather 3 步接入：</strong>
+                1) Telegram 搜索 <code className="mono">@BotFather</code> 发送 <code className="mono">/newbot</code>，复制拿到的 <strong>HTTP API Token</strong>；
+                2) 给你的 Bot 发一条 <code className="mono">/start</code>（或拉进群组发任意消息）；
+                3) 粘贴 Token 后点击「<strong>验证并获取 Chat ID</strong>」，一键填入保存并测试。
               </div>
-              <div className="field" style={{ marginBottom: 0 }}>
-                <label>Chat ID</label>
+
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label>BotFather HTTP API Token</label>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <input
+                    className="input mono"
+                    type="password"
+                    style={{ flex: 1, minWidth: 240 }}
+                    value={whToken}
+                    onChange={(e) => setWhToken(e.target.value)}
+                    placeholder="123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxxx"
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-outline"
+                    disabled={discovering || !whToken.trim()}
+                    onClick={() => void handleDiscoverChats()}
+                  >
+                    <Search size={14} />
+                    {discovering ? '验证中...' : '验证并获取 Chat ID'}
+                  </button>
+                </div>
+                {botInfo && (
+                  <div style={{ marginTop: 6, fontSize: 12, color: 'var(--success)', display: 'flex', alignItems: 'center', gap: 4 }}>
+                    <CheckCircle2 size={13} />
+                    已验证 Bot：{botInfo.name}（@{botInfo.username}）
+                  </div>
+                )}
+              </div>
+
+              {discoveredChats && discoveredChats.length > 0 && (
+                <div className="field" style={{ marginBottom: 12 }}>
+                  <label>检测到的最近会话（点击自动填入 Chat ID）</label>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {discoveredChats.map((ch) => {
+                      const active = whChatId === ch.chat_id
+                      return (
+                        <button
+                          key={ch.chat_id}
+                          type="button"
+                          className={`btn btn-sm ${active ? 'btn-primary' : 'btn-outline'}`}
+                          onClick={() => setWhChatId(ch.chat_id)}
+                        >
+                          {ch.title} · {chatTypeLabel(ch.type)} ({ch.chat_id})
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="field" style={{ marginBottom: 12 }}>
+                <label>目标 Chat ID（私聊为正整数，群组/频道通常以 - 或 -100 开头）</label>
                 <input
                   className="input mono"
                   value={whChatId}
                   onChange={(e) => setWhChatId(e.target.value)}
-                  placeholder="例如：123456789 或 -100..."
+                  placeholder="例如：123456789 或 -1001234567890"
                   required
                 />
               </div>
-            </div>
+            </>
           ) : (
             <div className="field" style={{ marginBottom: 12 }}>
               <label>Webhook URL</label>

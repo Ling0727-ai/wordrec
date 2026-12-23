@@ -88,3 +88,17 @@ func (h *Handler) Test(c *gin.Context) {
 	}
 	httpx.Message(c, "测试消息已发送")
 }
+
+func (h *Handler) DiscoverTelegramChats(c *gin.Context) {
+	var req DiscoverTelegramChatsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	res, err := h.svc.DiscoverTelegramChats(req.BotToken)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, res)
+}
