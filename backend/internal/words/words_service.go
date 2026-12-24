@@ -169,6 +169,49 @@ func (s *Service) List(q WordListQuery) (WordListResult, error) {
 	}, nil
 }
 
+// ListIDs returns all word IDs matching the given filter criteria (for batch select-all across pages).
+func (s *Service) ListIDs(q WordListQuery) ([]int64, error) {
+	where := []string{"1=1"}
+	args := []any{}
+
+	if kw := strings.TrimSpace(q.Query); kw != "" {
+		like := "%" + kw + "%"
+		where = append(where, "(w.word LIKE ? OR w.trans LIKE ?)")
+		args = append(args, like, like)
+	}
+	if pos := strings.TrimSpace(strings.ToLower(q.POS)); pos != "" && pos != "all" {
+		if !strings.HasSuffix(pos, ".") {
+			pos += "."
+		}
+		where = append(where, "LOWER(w.pos) = ?")
+		args = append(args, pos)
+	}
+	if src := strings.TrimSpace(q.Source); src != "" && src != "all" {
+		where = append(where, "w.source = ?")
+		args = append(args, src)
+	}
+	if diff := strings.TrimSpace(q.Difficulty); diff != "" && diff != "all" {
+		where = append(where, "w.difficulty = ?")
+		args = append(args, diff)
+	}
+
+	sqlStr := fmt.Sprintf("SELECT w.id FROM words w WHERE %s ORDER BY w.id ASC LIMIT 50000", strings.Join(where, " AND "))
+	rows, err := s.db.Query(sqlStr, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	ids := make([]int64, 0)
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 func (s *Service) ListPOS() ([]string, error) {
 	rows, err := s.db.Query(`SELECT DISTINCT pos FROM words WHERE pos != '' ORDER BY pos ASC`)
 	if err != nil {
@@ -473,8 +516,7 @@ func (s *Service) DeleteWord(id int64) error {
 }
 
 func (s *Service) BatchDeleteWords(ids []int64) (int64, error) {
-	clean := make([]any, 0, len(ids))
-	placeholders := make([]string, 0, len(ids))
+	unique := make([]int64, 0, len(ids))
 	seen := make(map[int64]struct{}, len(ids))
 	for _, id := range ids {
 		if id <= 0 {
@@ -484,19 +526,44 @@ func (s *Service) BatchDeleteWords(ids []int64) (int64, error) {
 			continue
 		}
 		seen[id] = struct{}{}
-		clean = append(clean, id)
-		placeholders = append(placeholders, "?")
+		unique = append(unique, id)
 	}
-	if len(clean) == 0 {
+	if len(unique) == 0 {
 		return 0, errors.New("请先选择要删除的单词")
 	}
-	q := fmt.Sprintf(`DELETE FROM words WHERE id IN (%s)`, strings.Join(placeholders, ","))
-	res, err := s.db.Exec(q, clean...)
+
+	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	defer tx.Rollback()
+
+	const chunkSize = 500
+	var totalAffected int64
+	for start := 0; start < len(unique); start += chunkSize {
+		end := start + chunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		q := fmt.Sprintf(`DELETE FROM words WHERE id IN (%s)`, strings.Join(placeholders, ","))
+		res, err := tx.Exec(q, args...)
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		totalAffected += n
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return totalAffected, nil
 }
 
 func (s *Service) BatchUpdateWords(req BatchUpdateWordsRequest) (int64, error) {
@@ -518,8 +585,7 @@ func (s *Service) BatchUpdateWords(req BatchUpdateWordsRequest) (int64, error) {
 		return 0, errors.New("请至少填写要修改的来源或难度")
 	}
 
-	idArgs := make([]any, 0, len(req.IDs))
-	placeholders := make([]string, 0, len(req.IDs))
+	unique := make([]int64, 0, len(req.IDs))
 	seen := make(map[int64]struct{}, len(req.IDs))
 	for _, id := range req.IDs {
 		if id <= 0 {
@@ -529,18 +595,43 @@ func (s *Service) BatchUpdateWords(req BatchUpdateWordsRequest) (int64, error) {
 			continue
 		}
 		seen[id] = struct{}{}
-		idArgs = append(idArgs, id)
-		placeholders = append(placeholders, "?")
+		unique = append(unique, id)
 	}
-	if len(idArgs) == 0 {
+	if len(unique) == 0 {
 		return 0, errors.New("请先选择要修改的单词")
 	}
 
-	q := fmt.Sprintf(`UPDATE words SET %s WHERE id IN (%s)`, strings.Join(sets, ", "), strings.Join(placeholders, ","))
-	res, err := s.db.Exec(q, append(setArgs, idArgs...)...)
+	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	defer tx.Rollback()
+
+	const chunkSize = 500
+	var totalAffected int64
+	for start := 0; start < len(unique); start += chunkSize {
+		end := start + chunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, 0, len(setArgs)+len(chunk))
+		args = append(args, setArgs...)
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		q := fmt.Sprintf(`UPDATE words SET %s WHERE id IN (%s)`, strings.Join(sets, ", "), strings.Join(placeholders, ","))
+		res, err := tx.Exec(q, args...)
+		if err != nil {
+			return 0, err
+		}
+		n, _ := res.RowsAffected()
+		totalAffected += n
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return totalAffected, nil
 }

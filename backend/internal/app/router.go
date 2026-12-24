@@ -86,6 +86,7 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/students/:id", teacherH.StudentDetail)
 				teacherGroup.POST("/words/import", wordsH.Import)
 				teacherGroup.POST("/words", wordsH.CreateWord)
+				teacherGroup.GET("/words/ids", wordsH.ListIDs)
 				teacherGroup.POST("/words/batch-delete", wordsH.BatchDeleteWords)
 				teacherGroup.POST("/words/batch-update", wordsH.BatchUpdateWords)
 				teacherGroup.PATCH("/words/:id", wordsH.UpdateWord)

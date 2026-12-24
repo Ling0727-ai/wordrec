@@ -28,6 +28,14 @@ export function WordsPage() {
   const [filter, setFilter] = useState('all')
   const [sort, setSort] = useState('id_asc')
   const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('wordrec_words_page_size') || '30')
+      return [30, 50, 100, 200].includes(saved) ? saved : 30
+    } catch {
+      return 30
+    }
+  })
   const [tags, setTags] = useState<WordTagsResult>({ pos: [], sources: [], difficulties: [] })
   const [result, setResult] = useState<WordListResult>({ items: [], total: 0, page: 1, page_size: 30 })
   const [loading, setLoading] = useState(true)
@@ -55,7 +63,7 @@ export function WordsPage() {
     loadTags()
   }, [])
 
-  const load = async (targetPage = page) => {
+  const load = async (targetPage = page, targetPageSize = pageSize) => {
     setLoading(true)
     const params = new URLSearchParams({
       q,
@@ -65,7 +73,7 @@ export function WordsPage() {
       filter,
       sort,
       page: String(targetPage),
-      page_size: '30',
+      page_size: String(targetPageSize),
     })
     const res = await apiRequest<WordListResult>(`/api/words?${params.toString()}`)
     if (res.ok && res.data) setResult(res.data)
@@ -73,9 +81,9 @@ export function WordsPage() {
   }
 
   useEffect(() => {
-    void load(page)
+    void load(page, pageSize)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pos, source, difficulty, filter, sort, page])
+  }, [pos, source, difficulty, filter, sort, page, pageSize])
 
   const openCreate = () => {
     setEditingWord(null)
@@ -158,6 +166,41 @@ export function WordsPage() {
       setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)))
     } else {
       setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])))
+    }
+  }
+
+  const selectAllMatching = async (overrideSource?: string) => {
+    setErr('')
+    setMsg('')
+    setBatchBusy(true)
+    const targetSrc = overrideSource !== undefined ? overrideSource : source
+    const params = new URLSearchParams({
+      q: overrideSource !== undefined ? '' : q,
+      pos: overrideSource !== undefined ? 'all' : pos,
+      source: targetSrc,
+      difficulty: overrideSource !== undefined ? 'all' : difficulty,
+    })
+    const res = await apiRequest<number[]>(`/api/teacher/words/ids?${params.toString()}`)
+    setBatchBusy(false)
+    if (res.ok && res.data) {
+      setSelectedIds(res.data)
+      if (overrideSource !== undefined) {
+        setMsg(`已选中词库「${overrideSource}」的全部 ${res.data.length} 个单词`)
+      } else {
+        setMsg(`已全选当前筛选的全部 ${res.data.length} 个单词`)
+      }
+    } else {
+      setErr(res.error || '全选失败')
+    }
+  }
+
+  const handlePageSizeChange = (nextSize: number) => {
+    setPageSize(nextSize)
+    setPage(1)
+    try {
+      localStorage.setItem('wordrec_words_page_size', String(nextSize))
+    } catch {
+      // Ignore storage errors.
     }
   }
 
@@ -390,6 +433,36 @@ export function WordsPage() {
             <Search size={15} />
             查询
           </button>
+          {canManage && tags.sources.length > 0 && (
+            <select
+              className="select"
+              style={{ width: 'auto' }}
+              value=""
+              disabled={batchBusy}
+              onChange={(e) => {
+                const src = e.target.value
+                if (src) void selectAllMatching(src)
+              }}
+              title="直接选中某个词库的全部单词进行批量操作"
+            >
+              <option value="">按词库全选...</option>
+              {tags.sources.map((s) => (
+                <option key={s} value={s}>
+                  选中「{s}」全部
+                </option>
+              ))}
+            </select>
+          )}
+          {canManage && result.total > 0 && (
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={batchBusy}
+              onClick={() => void selectAllMatching()}
+            >
+              全选筛选全部 ({result.total})
+            </button>
+          )}
         </div>
         <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 12, lineHeight: 1.55 }}>
           难度说明：<span className="badge badge-green" style={{ padding: '0 5px', fontSize: 10.5 }}>简单</span> 高频 Top 1500 / 小学初中 ·{' '}
@@ -541,10 +614,23 @@ export function WordsPage() {
               </table>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16 }}>
-              <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                第 {result.page} / {totalPages} 页
-              </span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, flexWrap: 'wrap', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13, color: 'var(--text-muted)' }}>
+                <span>第 {result.page} / {totalPages} 页（共 {result.total} 词）</span>
+                <select
+                  className="select"
+                  style={{ width: 'auto', padding: '4px 8px', fontSize: 12.5 }}
+                  value={pageSize}
+                  onChange={(e) => handlePageSizeChange(Number(e.target.value))}
+                  aria-label="每页显示词数"
+                >
+                  {[30, 50, 100, 200].map((sz) => (
+                    <option key={sz} value={sz}>
+                      {sz} 词/页
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="row-actions">
                 <button className="btn btn-outline btn-sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>
                   上一页

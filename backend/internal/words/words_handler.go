@@ -62,6 +62,20 @@ func (h *Handler) ListPOS(c *gin.Context) {
 	httpx.OK(c, items)
 }
 
+func (h *Handler) ListIDs(c *gin.Context) {
+	ids, err := h.svc.ListIDs(WordListQuery{
+		Query:      c.Query("q"),
+		POS:        c.Query("pos"),
+		Source:     c.Query("source"),
+		Difficulty: c.Query("difficulty"),
+	})
+	if err != nil {
+		httpx.InternalError(c, "获取单词 ID 列表失败")
+		return
+	}
+	httpx.OK(c, ids)
+}
+
 func (h *Handler) ListTags(c *gin.Context) {
 	tags, err := h.svc.ListTags()
 	if err != nil {
