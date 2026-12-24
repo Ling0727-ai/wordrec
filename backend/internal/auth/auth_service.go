@@ -32,8 +32,9 @@ type Claims struct {
 }
 
 const (
-	accessTokenTTL  = 2 * time.Hour
-	refreshTokenTTL = 14 * 24 * time.Hour
+	accessTokenTTL        = 2 * time.Hour
+	refreshTokenTTL       = 14 * 24 * time.Hour
+	refreshRotateCooldown = 8 * time.Hour
 )
 
 type Service struct {
@@ -273,9 +274,15 @@ func (s *Service) Refresh(refreshTokenStr string) (AuthResponse, error) {
 	if claims.TokenVersion != tv {
 		return AuthResponse{}, errors.New("登录状态已变更，请重新登录")
 	}
+	// Debounce refresh token rotation: if this refresh token was issued less than 8h ago,
+	// only issue a fresh access token and keep the existing refresh token un-extended.
+	shouldRotateRefresh := claims.IssuedAt == nil || time.Since(claims.IssuedAt.Time) >= refreshRotateCooldown
 	newAccess, newRefresh, err := s.issueTokenPair(u, tv)
 	if err != nil {
 		return AuthResponse{}, err
+	}
+	if !shouldRotateRefresh {
+		newRefresh = refreshTokenStr
 	}
 	return AuthResponse{Token: newAccess, RefreshToken: newRefresh, User: u}, nil
 }

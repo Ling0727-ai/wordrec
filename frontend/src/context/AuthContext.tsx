@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
-import { apiRequest, getRefreshToken, getToken, setRefreshToken, setToken, User } from '../api/client'
+import { apiRequest, getRefreshToken, getToken, setRefreshToken, setToken, shouldProactivelyRefresh, User } from '../api/client'
 
 interface AuthContextValue {
   user: User | null
@@ -25,6 +25,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const token = getToken()
     const rt = getRefreshToken()
     if (!token && !rt) {
+      setUser(null)
+      setLoading(false)
+      return
+    }
+    // Proactively rotate tokens on app load only if at least 8h have passed since last refresh token rotation.
+    if (rt && shouldProactivelyRefresh()) {
+      const rRes = await apiRequest<{ token: string; refresh_token?: string; user: User }>(
+        '/api/auth/refresh',
+        {
+          method: 'POST',
+          body: JSON.stringify({ refresh_token: rt }),
+        },
+        false,
+      )
+      if (rRes.ok && rRes.data?.token) {
+        setToken(rRes.data.token)
+        if (rRes.data.refresh_token) {
+          setRefreshToken(rRes.data.refresh_token, rRes.data.refresh_token !== rt)
+        }
+        setUser(rRes.data.user)
+        setLoading(false)
+        return
+      }
+      setToken('')
+      setRefreshToken('')
       setUser(null)
       setLoading(false)
       return

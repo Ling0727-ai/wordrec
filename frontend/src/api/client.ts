@@ -287,6 +287,8 @@ export interface WebhookConfig {
 
 const TOKEN_KEY = 'wordrec_token'
 const REFRESH_TOKEN_KEY = 'wordrec_refresh_token'
+const REFRESH_AT_KEY = 'wordrec_rt_at'
+export const REFRESH_COOLDOWN_MS = 8 * 60 * 60 * 1000 // 8 hours
 
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) || ''
@@ -304,12 +306,23 @@ export function getRefreshToken(): string {
   return localStorage.getItem(REFRESH_TOKEN_KEY) || ''
 }
 
-export function setRefreshToken(token: string) {
+export function setRefreshToken(token: string, markRefreshed = true) {
   if (token) {
     localStorage.setItem(REFRESH_TOKEN_KEY, token)
+    if (markRefreshed) {
+      localStorage.setItem(REFRESH_AT_KEY, String(Date.now()))
+    }
   } else {
     localStorage.removeItem(REFRESH_TOKEN_KEY)
+    localStorage.removeItem(REFRESH_AT_KEY)
   }
+}
+
+export function shouldProactivelyRefresh(): boolean {
+  const rt = getRefreshToken()
+  if (!rt) return false
+  const last = Number(localStorage.getItem(REFRESH_AT_KEY) || '0')
+  return !last || Date.now() - last >= REFRESH_COOLDOWN_MS
 }
 
 let inflightRefresh: Promise<boolean> | null = null
@@ -334,7 +347,8 @@ async function tryRefreshTokens(): Promise<boolean> {
       if (res.ok && payload?.ok && payload.data?.token) {
         setToken(payload.data.token)
         if (payload.data.refresh_token) {
-          setRefreshToken(payload.data.refresh_token)
+          const rotated = payload.data.refresh_token !== refreshToken
+          setRefreshToken(payload.data.refresh_token, rotated)
         }
         return true
       }
