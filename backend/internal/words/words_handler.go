@@ -153,6 +153,34 @@ func (h *Handler) DeleteWord(c *gin.Context) {
 	httpx.Message(c, "单词已删除")
 }
 
+func (h *Handler) BatchDeleteWords(c *gin.Context) {
+	var req BatchDeleteWordsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	n, err := h.svc.BatchDeleteWords(req.IDs)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, BatchResult{Affected: n})
+}
+
+func (h *Handler) BatchUpdateWords(c *gin.Context) {
+	var req BatchUpdateWordsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	n, err := h.svc.BatchUpdateWords(req)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, BatchResult{Affected: n})
+}
+
 func (h *Handler) Import(c *gin.Context) {
 	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "auto")))
 	mode := c.DefaultQuery("mode", "skip")

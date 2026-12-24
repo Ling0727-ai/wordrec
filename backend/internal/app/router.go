@@ -51,12 +51,14 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 		// Public auth endpoints
 		api.POST("/auth/login", authH.Login)
 		api.POST("/auth/register", authH.Register)
+		api.POST("/auth/refresh", authH.Refresh)
 
 		// Authenticated endpoints
 		authed := api.Group("")
 		authed.Use(authH.RequireAuth())
 		{
 			authed.GET("/auth/me", authH.Me)
+			authed.POST("/auth/logout", authH.Logout)
 			authed.POST("/auth/change-password", authH.ChangePassword)
 
 			// Shared word bank browsing
@@ -84,6 +86,8 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/students/:id", teacherH.StudentDetail)
 				teacherGroup.POST("/words/import", wordsH.Import)
 				teacherGroup.POST("/words", wordsH.CreateWord)
+				teacherGroup.POST("/words/batch-delete", wordsH.BatchDeleteWords)
+				teacherGroup.POST("/words/batch-update", wordsH.BatchUpdateWords)
 				teacherGroup.PATCH("/words/:id", wordsH.UpdateWord)
 				teacherGroup.DELETE("/words/:id", wordsH.DeleteWord)
 				teacherGroup.GET("/words/presets", wordsH.ListPresets)

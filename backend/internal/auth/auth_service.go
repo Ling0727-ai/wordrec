@@ -22,12 +22,19 @@ var (
 )
 
 type Claims struct {
-	UserID   int64  `json:"uid"`
-	Username string `json:"username"`
-	Name     string `json:"name"`
-	Role     string `json:"role"`
+	UserID       int64  `json:"uid"`
+	Username     string `json:"username"`
+	Name         string `json:"name"`
+	Role         string `json:"role"`
+	TokenVersion int    `json:"tv"`
+	TokenType    string `json:"typ,omitempty"` // "access" | "refresh"
 	jwt.RegisteredClaims
 }
+
+const (
+	accessTokenTTL  = 2 * time.Hour
+	refreshTokenTTL = 14 * 24 * time.Hour
+)
 
 type Service struct {
 	db        *sql.DB
@@ -47,12 +54,12 @@ func (s *Service) Login(req LoginRequest, ip, ua string) (AuthResponse, error) {
 
 	var u User
 	var hash, salt string
-	var active int
+	var active, tokenVersion int
 	err := s.db.QueryRow(
-		`SELECT id, username, name, password, salt, role, is_active, created_at, updated_at
+		`SELECT id, username, name, password, salt, role, is_active, token_version, created_at, updated_at
 		 FROM users WHERE username = ?`,
 		username,
-	).Scan(&u.ID, &u.Username, &u.Name, &hash, &salt, &u.Role, &active, &u.CreatedAt, &u.UpdatedAt)
+	).Scan(&u.ID, &u.Username, &u.Name, &hash, &salt, &u.Role, &active, &tokenVersion, &u.CreatedAt, &u.UpdatedAt)
 	if err != nil {
 		s.writeLoginLog(nil, username, "", ip, ua, false, "user_not_found")
 		return AuthResponse{}, ErrInvalidCredentials
@@ -68,12 +75,12 @@ func (s *Service) Login(req LoginRequest, ip, ua string) (AuthResponse, error) {
 		return AuthResponse{}, ErrUserDisabled
 	}
 
-	token, err := s.issueToken(u)
+	token, refreshToken, err := s.issueTokenPair(u, tokenVersion)
 	if err != nil {
 		return AuthResponse{}, err
 	}
 	s.writeLoginLog(&u.ID, u.Username, u.Role, ip, ua, true, "ok")
-	return AuthResponse{Token: token, User: u}, nil
+	return AuthResponse{Token: token, RefreshToken: refreshToken, User: u}, nil
 }
 
 func (s *Service) Register(req RegisterRequest, ip, ua string) (AuthResponse, error) {
@@ -174,12 +181,12 @@ func (s *Service) Register(req RegisterRequest, ip, ua string) (AuthResponse, er
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
-	token, err := s.issueToken(u)
+	token, refreshToken, err := s.issueTokenPair(u, 0)
 	if err != nil {
 		return AuthResponse{}, err
 	}
 	s.writeLoginLog(&u.ID, u.Username, u.Role, ip, ua, true, "register")
-	return AuthResponse{Token: token, User: u}, nil
+	return AuthResponse{Token: token, RefreshToken: refreshToken, User: u}, nil
 }
 
 func (s *Service) GetUserByID(id int64) (User, error) {
@@ -196,6 +203,20 @@ func (s *Service) GetUserByID(id int64) (User, error) {
 	return u, nil
 }
 
+func (s *Service) getUserWithVersion(id int64) (User, int, error) {
+	var u User
+	var active, tv int
+	err := s.db.QueryRow(
+		`SELECT id, username, name, role, is_active, token_version, created_at, updated_at FROM users WHERE id = ?`,
+		id,
+	).Scan(&u.ID, &u.Username, &u.Name, &u.Role, &active, &tv, &u.CreatedAt, &u.UpdatedAt)
+	if err != nil {
+		return User{}, 0, err
+	}
+	u.IsActive = active == 1
+	return u, tv, nil
+}
+
 func (s *Service) ParseToken(tokenStr string) (User, error) {
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
@@ -210,30 +231,99 @@ func (s *Service) ParseToken(tokenStr string) (User, error) {
 	if !ok {
 		return User{}, errors.New("invalid claims")
 	}
-	u, err := s.GetUserByID(claims.UserID)
+	if claims.TokenType == "refresh" {
+		return User{}, errors.New("refresh token cannot be used as access token")
+	}
+	u, tv, err := s.getUserWithVersion(claims.UserID)
 	if err != nil {
 		return User{}, errors.New("user not found")
 	}
 	if !u.IsActive {
 		return User{}, ErrUserDisabled
 	}
+	if claims.TokenVersion != tv {
+		return User{}, errors.New("token revoked")
+	}
 	return u, nil
 }
 
-func (s *Service) issueToken(u User) (string, error) {
+// Refresh validates a refresh token, verifies token_version & active status, and issues a rotated token pair.
+func (s *Service) Refresh(refreshTokenStr string) (AuthResponse, error) {
+	refreshTokenStr = strings.TrimSpace(refreshTokenStr)
+	if refreshTokenStr == "" {
+		return AuthResponse{}, errors.New("缺少刷新凭证")
+	}
+	token, err := jwt.ParseWithClaims(refreshTokenStr, &Claims{}, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, errors.New("unexpected signing method")
+		}
+		return s.jwtSecret, nil
+	})
+	if err != nil || !token.Valid {
+		return AuthResponse{}, errors.New("刷新凭证已失效，请重新登录")
+	}
+	claims, ok := token.Claims.(*Claims)
+	if !ok || claims.TokenType != "refresh" {
+		return AuthResponse{}, errors.New("无效的刷新凭证")
+	}
+	u, tv, err := s.getUserWithVersion(claims.UserID)
+	if err != nil || !u.IsActive {
+		return AuthResponse{}, ErrUserDisabled
+	}
+	if claims.TokenVersion != tv {
+		return AuthResponse{}, errors.New("登录状态已变更，请重新登录")
+	}
+	newAccess, newRefresh, err := s.issueTokenPair(u, tv)
+	if err != nil {
+		return AuthResponse{}, err
+	}
+	return AuthResponse{Token: newAccess, RefreshToken: newRefresh, User: u}, nil
+}
+
+// RevokeUserTokens increments token_version so all previously issued access/refresh tokens become invalid immediately.
+func (s *Service) RevokeUserTokens(uid int64) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET token_version = token_version + 1, updated_at = ? WHERE id = ?`,
+		timeutil.NowUTC(), uid,
+	)
+	return err
+}
+
+func (s *Service) issueTokenPair(u User, tokenVersion int) (string, string, error) {
 	now := time.Now().UTC()
-	claims := Claims{
-		UserID:   u.ID,
-		Username: u.Username,
-		Name:     u.Name,
-		Role:     u.Role,
+	accessClaims := Claims{
+		UserID:       u.ID,
+		Username:     u.Username,
+		Name:         u.Name,
+		Role:         u.Role,
+		TokenVersion: tokenVersion,
+		TokenType:    "access",
 		RegisteredClaims: jwt.RegisteredClaims{
 			IssuedAt:  jwt.NewNumericDate(now),
-			ExpiresAt: jwt.NewNumericDate(now.Add(72 * time.Hour)),
+			ExpiresAt: jwt.NewNumericDate(now.Add(accessTokenTTL)),
 		},
 	}
-	t := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
-	return t.SignedString(s.jwtSecret)
+	refreshClaims := Claims{
+		UserID:       u.ID,
+		Username:     u.Username,
+		Name:         u.Name,
+		Role:         u.Role,
+		TokenVersion: tokenVersion,
+		TokenType:    "refresh",
+		RegisteredClaims: jwt.RegisteredClaims{
+			IssuedAt:  jwt.NewNumericDate(now),
+			ExpiresAt: jwt.NewNumericDate(now.Add(refreshTokenTTL)),
+		},
+	}
+	accessStr, err := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims).SignedString(s.jwtSecret)
+	if err != nil {
+		return "", "", err
+	}
+	refreshStr, err := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims).SignedString(s.jwtSecret)
+	if err != nil {
+		return "", "", err
+	}
+	return accessStr, refreshStr, nil
 }
 
 func (s *Service) writeLoginLog(uid *int64, username, role, ip, ua string, success bool, reason string) {
@@ -268,7 +358,7 @@ func (s *Service) ChangePassword(uid int64, oldPassword, newPassword string) err
 	}
 	newHash := crypto.HashPassword(newPassword, newSalt)
 	_, err = s.db.Exec(
-		`UPDATE users SET password = ?, salt = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE users SET password = ?, salt = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`,
 		newHash, newSalt, timeutil.NowUTC(), uid,
 	)
 	return err

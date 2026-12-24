@@ -1,5 +1,5 @@
 import { AlertCircle, ArrowRight, CheckCircle2, LogOut, RotateCcw, Volume2, X } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { apiRequest, MemoryStage, SessionWord } from '../api/client'
 
@@ -58,6 +58,8 @@ export function StudyPage() {
   const [queue, setQueue] = useState<QueueItem[]>([])
   const [idx, setIdx] = useState(0)
   const [selectedWrong, setSelectedWrong] = useState<string | null>(null)
+  const [answeredCorrect, setAnsweredCorrect] = useState(false)
+  const advanceTimerRef = useRef<number | null>(null)
   const [lastFeedback, setLastFeedback] = useState<string>('')
   const [recordId, setRecordId] = useState(0)
   const [correctCount, setCorrectCount] = useState(0)
@@ -99,7 +101,12 @@ export function StudyPage() {
       setCheckpointBanner('')
     }
     setError('')
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current)
+      advanceTimerRef.current = null
+    }
     setSelectedWrong(null)
+    setAnsweredCorrect(false)
     setLastFeedback('')
     const batchSize = targetMode === 'all' || targetMode === 'smart' ? 20 : 50
     const res = await apiRequest<{ range: string; words: SessionWord[] }>(
@@ -140,7 +147,12 @@ export function StudyPage() {
   )
 
   const nextWord = useCallback(async () => {
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current)
+      advanceTimerRef.current = null
+    }
     setSelectedWrong(null)
+    setAnsweredCorrect(false)
     setLastFeedback('')
 
     // Every CHECKPOINT_EVERY non-recheck words, force a quick mistake-consolidation checkpoint if unrecovered mistakes exist.
@@ -178,12 +190,14 @@ export function StudyPage() {
 
   const chooseOption = useCallback(
     async (opt: string) => {
-      if (!current || selectedWrong !== null || saving) return
+      if (!current || selectedWrong !== null || answeredCorrect || saving) return
       const isUnknown = opt === UNKNOWN_CHOICE
       const correct = !isUnknown && opt === current.trans
       setSaving(true)
 
-      if (!correct) {
+      if (correct) {
+        setAnsweredCorrect(true)
+      } else {
         setSelectedWrong(opt)
       }
 
@@ -204,7 +218,10 @@ export function StudyPage() {
         setWrongCount(res.data.ic)
       } else {
         setError(res.error || '保存答题进度失败')
-        if (correct) return
+        if (correct) {
+          setAnsweredCorrect(false)
+          return
+        }
       }
 
       if (correct) {
@@ -216,7 +233,10 @@ export function StudyPage() {
             [current.id]: { ...prev[current.id], recovered: true },
           }
         })
-        await nextWord()
+        advanceTimerRef.current = window.setTimeout(() => {
+          advanceTimerRef.current = null
+          void nextWord()
+        }, 700)
       } else {
         const scheduleTip = res.ok && res.data ? formatInterval(res.data.interval_days) : '稍后复查'
         setLastFeedback(
@@ -323,13 +343,13 @@ export function StudyPage() {
         speakWord(current.word)
         return
       }
-      if (selectedWrong === null && ['1', '2', '3', '4'].includes(e.key)) {
+      if (selectedWrong === null && !answeredCorrect && ['1', '2', '3', '4'].includes(e.key)) {
         const optionIdx = Number(e.key) - 1
         if (current.options[optionIdx]) {
           e.preventDefault()
           void chooseOption(current.options[optionIdx])
         }
-      } else if (selectedWrong === null && (e.key === 'e' || e.key === 'E' || e.key === '5')) {
+      } else if (selectedWrong === null && !answeredCorrect && (e.key === 'e' || e.key === 'E' || e.key === '5')) {
         e.preventDefault()
         void chooseOption(UNKNOWN_CHOICE)
       } else if (selectedWrong !== null && (e.key === 'Enter' || e.key === ' ')) {
@@ -339,7 +359,15 @@ export function StudyPage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [chooseOption, current, exhausted, loading, nextWord, selectedWrong, showMistakeDrawer, speakWord])
+  }, [answeredCorrect, chooseOption, current, exhausted, loading, nextWord, selectedWrong, showMistakeDrawer, speakWord])
+
+  useEffect(() => {
+    return () => {
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current)
+      }
+    }
+  }, [])
 
   const changeMode = (m: string) => {
     setSearchParams({ mode: m })
@@ -610,7 +638,9 @@ export function StudyPage() {
           <div className="option-grid">
             {current.options.map((opt, i) => {
               let cls = 'option-btn'
-              if (selectedWrong !== null) {
+              if (answeredCorrect && opt === current.trans) {
+                cls += ' correct'
+              } else if (selectedWrong !== null) {
                 if (opt === current.trans) cls += ' correct'
                 else if (opt === selectedWrong) cls += ' wrong'
               }
@@ -618,7 +648,7 @@ export function StudyPage() {
                 <button
                   key={opt}
                   className={cls}
-                  disabled={selectedWrong !== null || saving}
+                  disabled={selectedWrong !== null || answeredCorrect || saving}
                   onClick={() => void chooseOption(opt)}
                 >
                   <span className="option-key">{i + 1}</span>
@@ -631,7 +661,7 @@ export function StudyPage() {
           <button
             className={`option-btn${selectedWrong === UNKNOWN_CHOICE ? ' wrong' : ''}`}
             style={{ width: '100%', marginTop: 10, justifyContent: 'center', borderStyle: 'dashed' }}
-            disabled={selectedWrong !== null || saving}
+            disabled={selectedWrong !== null || answeredCorrect || saving}
             onClick={() => void chooseOption(UNKNOWN_CHOICE)}
           >
             <span className="option-key">E</span>

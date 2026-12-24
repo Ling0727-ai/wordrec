@@ -471,3 +471,76 @@ func (s *Service) DeleteWord(id int64) error {
 	}
 	return nil
 }
+
+func (s *Service) BatchDeleteWords(ids []int64) (int64, error) {
+	clean := make([]any, 0, len(ids))
+	placeholders := make([]string, 0, len(ids))
+	seen := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		clean = append(clean, id)
+		placeholders = append(placeholders, "?")
+	}
+	if len(clean) == 0 {
+		return 0, errors.New("请先选择要删除的单词")
+	}
+	q := fmt.Sprintf(`DELETE FROM words WHERE id IN (%s)`, strings.Join(placeholders, ","))
+	res, err := s.db.Exec(q, clean...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
+func (s *Service) BatchUpdateWords(req BatchUpdateWordsRequest) (int64, error) {
+	sets := make([]string, 0, 2)
+	setArgs := make([]any, 0, 2)
+	if req.Source != nil {
+		if src := strings.TrimSpace(*req.Source); src != "" {
+			sets = append(sets, "source = ?")
+			setArgs = append(setArgs, src)
+		}
+	}
+	if req.Difficulty != nil {
+		if diff := strings.TrimSpace(*req.Difficulty); diff != "" {
+			sets = append(sets, "difficulty = ?")
+			setArgs = append(setArgs, diff)
+		}
+	}
+	if len(sets) == 0 {
+		return 0, errors.New("请至少填写要修改的来源或难度")
+	}
+
+	idArgs := make([]any, 0, len(req.IDs))
+	placeholders := make([]string, 0, len(req.IDs))
+	seen := make(map[int64]struct{}, len(req.IDs))
+	for _, id := range req.IDs {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		idArgs = append(idArgs, id)
+		placeholders = append(placeholders, "?")
+	}
+	if len(idArgs) == 0 {
+		return 0, errors.New("请先选择要修改的单词")
+	}
+
+	q := fmt.Sprintf(`UPDATE words SET %s WHERE id IN (%s)`, strings.Join(sets, ", "), strings.Join(placeholders, ","))
+	res, err := s.db.Exec(q, append(setArgs, idArgs...)...)
+	if err != nil {
+		return 0, err
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}

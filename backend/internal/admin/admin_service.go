@@ -125,7 +125,7 @@ func (s *Service) UpdateRole(targetID int64, role string) error {
 		return errors.New("无效的角色类型")
 	}
 	res, err := s.db.Exec(
-		`UPDATE users SET role = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE users SET role = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`,
 		role, timeutil.NowUTC(), targetID,
 	)
 	if err != nil {
@@ -147,7 +147,7 @@ func (s *Service) UpdateStatus(actorID, targetID int64, isActive bool) error {
 		val = 1
 	}
 	res, err := s.db.Exec(
-		`UPDATE users SET is_active = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE users SET is_active = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`,
 		val, timeutil.NowUTC(), targetID,
 	)
 	if err != nil {
@@ -198,7 +198,7 @@ func (s *Service) ResetUserPassword(targetID int64, newPassword string) error {
 	}
 	hash := crypto.HashPassword(newPassword, salt)
 	res, err := s.db.Exec(
-		`UPDATE users SET password = ?, salt = ?, updated_at = ? WHERE id = ?`,
+		`UPDATE users SET password = ?, salt = ?, token_version = token_version + 1, updated_at = ? WHERE id = ?`,
 		hash, salt, timeutil.NowUTC(), targetID,
 	)
 	if err != nil {

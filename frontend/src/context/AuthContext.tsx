@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react'
-import { apiRequest, getToken, setToken, User } from '../api/client'
+import { apiRequest, getRefreshToken, getToken, setRefreshToken, setToken, User } from '../api/client'
 
 interface AuthContextValue {
   user: User | null
@@ -23,7 +23,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const refreshMe = async () => {
     const token = getToken()
-    if (!token) {
+    const rt = getRefreshToken()
+    if (!token && !rt) {
       setUser(null)
       setLoading(false)
       return
@@ -33,6 +34,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(res.data)
     } else {
       setToken('')
+      setRefreshToken('')
       setUser(null)
     }
     setLoading(false)
@@ -43,12 +45,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [])
 
   const login = async (username: string, password: string) => {
-    const res = await apiRequest<{ token: string; user: User }>('/api/auth/login', {
+    const res = await apiRequest<{ token: string; refresh_token?: string; user: User }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     })
     if (res.ok && res.data) {
       setToken(res.data.token)
+      if (res.data.refresh_token) setRefreshToken(res.data.refresh_token)
       setUser(res.data.user)
       return { ok: true, user: res.data.user }
     }
@@ -61,12 +64,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     password: string
     invite_code: string
   }) => {
-    const res = await apiRequest<{ token: string; user: User }>('/api/auth/register', {
+    const res = await apiRequest<{ token: string; refresh_token?: string; user: User }>('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify(payload),
     })
     if (res.ok && res.data) {
       setToken(res.data.token)
+      if (res.data.refresh_token) setRefreshToken(res.data.refresh_token)
       setUser(res.data.user)
       return { ok: true, user: res.data.user }
     }
@@ -74,7 +78,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const logout = () => {
+    if (getToken()) {
+      void apiRequest('/api/auth/logout', { method: 'POST' }, false)
+    }
     setToken('')
+    setRefreshToken('')
     setUser(null)
   }
 

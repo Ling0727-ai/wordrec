@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS users (
 	salt TEXT NOT NULL,
 	role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('user', 'mini-admin', 'admin')),
 	is_active INTEGER NOT NULL DEFAULT 1,
+	token_version INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
@@ -190,6 +191,7 @@ CREATE TABLE IF NOT EXISTS webhook_configs (
 	chat_id TEXT NOT NULL DEFAULT '',
 	events TEXT NOT NULL DEFAULT 'assignment_created,daily_task_generated,invite_generated',
 	is_active INTEGER NOT NULL DEFAULT 1,
+	token_version INTEGER NOT NULL DEFAULT 0,
 	created_at TEXT NOT NULL,
 	updated_at TEXT NOT NULL
 );
@@ -211,6 +213,7 @@ CREATE INDEX IF NOT EXISTS idx_webhook_configs_owner ON webhook_configs(owner_id
 
 	// Idempotent column migrations for existing databases.
 	for _, col := range []string{
+		`ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE words ADD COLUMN source TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE words ADD COLUMN difficulty TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE auto_daily_tasks ADD COLUMN source TEXT NOT NULL DEFAULT ''`,

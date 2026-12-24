@@ -40,6 +40,10 @@ export function WordsPage() {
   const [saving, setSaving] = useState(false)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  const [selectedIds, setSelectedIds] = useState<number[]>([])
+  const [batchSource, setBatchSource] = useState('')
+  const [batchDiff, setBatchDiff] = useState('')
+  const [batchBusy, setBatchBusy] = useState(false)
 
   const loadTags = () => {
     apiRequest<WordTagsResult>('/api/words/tags').then((res) => {
@@ -134,10 +138,76 @@ export function WordsPage() {
     const res = await apiRequest(`/api/teacher/words/${w.id}`, { method: 'DELETE' })
     if (res.ok) {
       setMsg(`已删除单词「${w.word}」`)
+      setSelectedIds((prev) => prev.filter((id) => id !== w.id))
       loadTags()
       void load(page)
     } else {
       setErr(res.error || '删除失败')
+    }
+  }
+
+  const pageIds = result.items.map((w) => w.id)
+  const allPageChecked = pageIds.length > 0 && pageIds.every((id) => selectedIds.includes(id))
+
+  const toggleSelectOne = (id: number) => {
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
+  }
+
+  const toggleSelectPage = () => {
+    if (allPageChecked) {
+      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)))
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])))
+    }
+  }
+
+  const handleBatchUpdate = async () => {
+    if (!selectedIds.length) return
+    if (!batchSource.trim() && !batchDiff) {
+      setErr('请至少填写要批量修改的来源或选择新难度')
+      return
+    }
+    setErr('')
+    setMsg('')
+    setBatchBusy(true)
+    const res = await apiRequest<{ affected: number }>('/api/teacher/words/batch-update', {
+      method: 'POST',
+      body: JSON.stringify({
+        ids: selectedIds,
+        source: batchSource.trim() ? batchSource.trim() : undefined,
+        difficulty: batchDiff || undefined,
+      }),
+    })
+    setBatchBusy(false)
+    if (res.ok && res.data) {
+      setMsg(`已批量修改 ${res.data.affected} 个单词的标签`)
+      setBatchSource('')
+      setBatchDiff('')
+      loadTags()
+      void load(page)
+    } else {
+      setErr(res.error || '批量修改失败')
+    }
+  }
+
+  const handleBatchDelete = async () => {
+    if (!selectedIds.length) return
+    if (!window.confirm(`确定批量删除已选的 ${selectedIds.length} 个单词吗？此操作不可撤销。`)) return
+    setErr('')
+    setMsg('')
+    setBatchBusy(true)
+    const res = await apiRequest<{ affected: number }>('/api/teacher/words/batch-delete', {
+      method: 'POST',
+      body: JSON.stringify({ ids: selectedIds }),
+    })
+    setBatchBusy(false)
+    if (res.ok && res.data) {
+      setMsg(`已批量删除 ${res.data.affected} 个单词`)
+      setSelectedIds([])
+      loadTags()
+      void load(page)
+    } else {
+      setErr(res.error || '批量删除失败')
     }
   }
 
@@ -328,6 +398,70 @@ export function WordsPage() {
           <span className="badge badge-red" style={{ padding: '0 5px', fontSize: 10.5 }}>困难</span> 低频词 / SAT GRE
         </div>
 
+        {canManage && selectedIds.length > 0 && (
+          <div
+            style={{
+              marginBottom: 12,
+              padding: '10px 12px',
+              borderRadius: 12,
+              border: '1px solid rgba(37, 99, 235, 0.25)',
+              background: 'var(--primary-soft)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: 8,
+            }}
+          >
+            <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--primary)' }}>
+              已选 {selectedIds.length} 词
+            </span>
+            <input
+              className="input"
+              style={{ width: 140, padding: '5px 8px', fontSize: 13 }}
+              placeholder="新来源 (可选)"
+              value={batchSource}
+              onChange={(e) => setBatchSource(e.target.value)}
+            />
+            <select
+              className="select"
+              style={{ width: 'auto', padding: '5px 8px', fontSize: 13 }}
+              value={batchDiff}
+              onChange={(e) => setBatchDiff(e.target.value)}
+            >
+              <option value="">新难度 (不修改)</option>
+              <option value="简单">简单</option>
+              <option value="中等">中等</option>
+              <option value="较难">较难</option>
+              <option value="困难">困难</option>
+            </select>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={batchBusy}
+              onClick={() => void handleBatchUpdate()}
+            >
+              批量修改标签
+            </button>
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              disabled={batchBusy}
+              onClick={() => void handleBatchDelete()}
+            >
+              <Trash2 size={13} />
+              批量删除
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              disabled={batchBusy}
+              onClick={() => setSelectedIds([])}
+            >
+              取消选择
+            </button>
+          </div>
+        )}
+
         {loading ? (
           <div className="empty-state">加载中...</div>
         ) : !result.items.length ? (
@@ -338,6 +472,16 @@ export function WordsPage() {
               <table>
                 <thead>
                   <tr>
+                    {canManage && (
+                      <th style={{ width: 38 }}>
+                        <input
+                          type="checkbox"
+                          checked={allPageChecked}
+                          onChange={toggleSelectPage}
+                          aria-label="全选本页"
+                        />
+                      </th>
+                    )}
                     <th>ID</th>
                     <th>单词</th>
                     <th>词性</th>
@@ -349,6 +493,16 @@ export function WordsPage() {
                 <tbody>
                   {result.items.map((w) => (
                     <tr key={w.id}>
+                      {canManage && (
+                        <td>
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.includes(w.id)}
+                            onChange={() => toggleSelectOne(w.id)}
+                            aria-label={`选择 ${w.word}`}
+                          />
+                        </td>
+                      )}
                       <td style={{ color: 'var(--text-muted)', fontSize: 12 }}>{w.id}</td>
                       <td style={{ fontWeight: 600 }}>{w.word}</td>
                       <td>{w.pos ? <span className="badge badge-blue">{w.pos}</span> : '-'}</td>

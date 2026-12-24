@@ -63,6 +63,28 @@ func (h *Handler) Me(c *gin.Context) {
 	httpx.OK(c, u)
 }
 
+func (h *Handler) Refresh(c *gin.Context) {
+	var req RefreshRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	resp, err := h.svc.Refresh(req.RefreshToken)
+	if err != nil {
+		httpx.Unauthorized(c, err.Error())
+		return
+	}
+	httpx.OK(c, resp)
+}
+
+func (h *Handler) Logout(c *gin.Context) {
+	u, ok := CurrentUser(c)
+	if ok {
+		_ = h.svc.RevokeUserTokens(u.ID)
+	}
+	httpx.Message(c, "已退出登录")
+}
+
 func (h *Handler) ChangePassword(c *gin.Context) {
 	u, ok := CurrentUser(c)
 	if !ok {

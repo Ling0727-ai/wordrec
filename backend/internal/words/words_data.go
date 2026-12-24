@@ -66,6 +66,20 @@ type UpsertWordRequest struct {
 	Difficulty string `json:"difficulty"`
 }
 
+type BatchDeleteWordsRequest struct {
+	IDs []int64 `json:"ids"`
+}
+
+type BatchUpdateWordsRequest struct {
+	IDs        []int64 `json:"ids"`
+	Source     *string `json:"source"`
+	Difficulty *string `json:"difficulty"`
+}
+
+type BatchResult struct {
+	Affected int64 `json:"affected"`
+}
+
 type WordListResult struct {
 	Items    []Word `json:"items"`
 	Total    int    `json:"total"`

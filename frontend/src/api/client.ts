@@ -286,6 +286,7 @@ export interface WebhookConfig {
 }
 
 const TOKEN_KEY = 'wordrec_token'
+const REFRESH_TOKEN_KEY = 'wordrec_refresh_token'
 
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) || ''
@@ -299,7 +300,62 @@ export function setToken(token: string) {
   }
 }
 
-export async function apiRequest<T>(path: string, options: RequestInit = {}): Promise<ApiResponse<T>> {
+export function getRefreshToken(): string {
+  return localStorage.getItem(REFRESH_TOKEN_KEY) || ''
+}
+
+export function setRefreshToken(token: string) {
+  if (token) {
+    localStorage.setItem(REFRESH_TOKEN_KEY, token)
+  } else {
+    localStorage.removeItem(REFRESH_TOKEN_KEY)
+  }
+}
+
+let inflightRefresh: Promise<boolean> | null = null
+
+async function tryRefreshTokens(): Promise<boolean> {
+  if (inflightRefresh) return inflightRefresh
+  const refreshToken = getRefreshToken()
+  if (!refreshToken) return false
+
+  inflightRefresh = (async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      })
+      const payload = (await res.json().catch(() => null)) as ApiResponse<{
+        token: string
+        refresh_token: string
+        user: User
+      }> | null
+      if (res.ok && payload?.ok && payload.data?.token) {
+        setToken(payload.data.token)
+        if (payload.data.refresh_token) {
+          setRefreshToken(payload.data.refresh_token)
+        }
+        return true
+      }
+      setToken('')
+      setRefreshToken('')
+      return false
+    } catch {
+      return false
+    } finally {
+      inflightRefresh = null
+    }
+  })()
+
+  return inflightRefresh
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {},
+  allowRefresh = true,
+): Promise<ApiResponse<T>> {
   const token = getToken()
   const headers = new Headers(options.headers || {})
   if (token) {
@@ -310,6 +366,21 @@ export async function apiRequest<T>(path: string, options: RequestInit = {}): Pr
   }
 
   const res = await fetch(`${API_BASE}${path}`, { ...options, headers })
+
+  // Silently refresh expired access token once and retry original request.
+  if (
+    res.status === 401 &&
+    allowRefresh &&
+    !path.startsWith('/api/auth/login') &&
+    !path.startsWith('/api/auth/register') &&
+    !path.startsWith('/api/auth/refresh')
+  ) {
+    const refreshed = await tryRefreshTokens()
+    if (refreshed) {
+      return apiRequest<T>(path, options, false)
+    }
+  }
+
   const payload = (await res.json().catch(() => ({ ok: false, error: '服务器响应异常' }))) as ApiResponse<T>
   if (!res.ok && payload.ok !== false) {
     return { ok: false, error: payload.error || `请求失败 (${res.status})` }
