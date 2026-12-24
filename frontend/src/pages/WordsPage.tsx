@@ -1,6 +1,7 @@
-import { Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { apiRequest, WordListResult, WordTagsResult } from '../api/client'
+import { Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import { FormEvent, useEffect, useState } from 'react'
+import { apiRequest, Word, WordListResult, WordTagsResult } from '../api/client'
+import { useAuth } from '../context/AuthContext'
 
 function difficultyBadge(diff?: string) {
   switch (diff) {
@@ -18,6 +19,8 @@ function difficultyBadge(diff?: string) {
 }
 
 export function WordsPage() {
+  const { user } = useAuth()
+  const canManage = user?.role === 'mini-admin' || user?.role === 'admin'
   const [q, setQ] = useState('')
   const [pos, setPos] = useState('all')
   const [source, setSource] = useState('all')
@@ -28,11 +31,24 @@ export function WordsPage() {
   const [tags, setTags] = useState<WordTagsResult>({ pos: [], sources: [], difficulties: [] })
   const [result, setResult] = useState<WordListResult>({ items: [], total: 0, page: 1, page_size: 30 })
   const [loading, setLoading] = useState(true)
+  const [editingWord, setEditingWord] = useState<Word | null>(null)
+  const [showForm, setShowForm] = useState(false)
+  const [formWord, setFormWord] = useState('')
+  const [formTrans, setFormTrans] = useState('')
+  const [formSource, setFormSource] = useState('')
+  const [formDiff, setFormDiff] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
 
-  useEffect(() => {
+  const loadTags = () => {
     apiRequest<WordTagsResult>('/api/words/tags').then((res) => {
       if (res.ok && res.data) setTags(res.data)
     })
+  }
+
+  useEffect(() => {
+    loadTags()
   }, [])
 
   const load = async (targetPage = page) => {
@@ -57,6 +73,74 @@ export function WordsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pos, source, difficulty, filter, sort, page])
 
+  const openCreate = () => {
+    setEditingWord(null)
+    setFormWord('')
+    setFormTrans('')
+    setFormSource('')
+    setFormDiff('')
+    setErr('')
+    setMsg('')
+    setShowForm(true)
+  }
+
+  const openEdit = (w: Word) => {
+    setEditingWord(w)
+    setFormWord(w.word)
+    setFormTrans(w.trans)
+    setFormSource(w.source || '')
+    setFormDiff(w.difficulty || '')
+    setErr('')
+    setMsg('')
+    setShowForm(true)
+  }
+
+  const handleSave = async (e: FormEvent) => {
+    e.preventDefault()
+    setErr('')
+    setMsg('')
+    setSaving(true)
+    const payload = {
+      word: formWord,
+      trans: formTrans,
+      source: formSource,
+      difficulty: formDiff,
+    }
+    const res = editingWord
+      ? await apiRequest<Word>(`/api/teacher/words/${editingWord.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        })
+      : await apiRequest<Word>('/api/teacher/words', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        })
+    setSaving(false)
+    if (res.ok && res.data) {
+      setMsg(editingWord ? `已更新单词「${res.data.word}」` : `已添加单词「${res.data.word}」`)
+      setShowForm(false)
+      setEditingWord(null)
+      loadTags()
+      void load(editingWord ? page : 1)
+    } else {
+      setErr(res.error || '保存失败')
+    }
+  }
+
+  const handleDelete = async (w: Word) => {
+    if (!window.confirm(`确定删除单词「${w.word}」吗？关联的错题和复习记录也会同步移除。`)) return
+    setErr('')
+    setMsg('')
+    const res = await apiRequest(`/api/teacher/words/${w.id}`, { method: 'DELETE' })
+    if (res.ok) {
+      setMsg(`已删除单词「${w.word}」`)
+      loadTags()
+      void load(page)
+    } else {
+      setErr(res.error || '删除失败')
+    }
+  }
+
   const totalPages = Math.max(1, Math.ceil(result.total / result.page_size))
 
   return (
@@ -66,7 +150,74 @@ export function WordsPage() {
           <h1 className="page-title">所有单词</h1>
           <p className="page-subtitle">共匹配 {result.total} 个单词，支持按关键词、词性、来源、难度与错题筛选</p>
         </div>
+        {canManage && (
+          <button className="btn btn-primary" onClick={openCreate}>
+            <Plus size={15} />
+            新增单词
+          </button>
+        )}
       </div>
+
+      {err && <div className="alert alert-error">{err}</div>}
+      {msg && <div className="alert alert-success">{msg}</div>}
+
+      {canManage && showForm && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <h3 style={{ margin: 0, fontSize: 16 }}>{editingWord ? `编辑单词：${editingWord.word}` : '手动新增单词'}</h3>
+            <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowForm(false)}>
+              <X size={14} />
+              关闭
+            </button>
+          </div>
+          <form onSubmit={handleSave}>
+            <div className="grid-2" style={{ gap: 12, marginBottom: 12 }}>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>单词</label>
+                <input
+                  className="input"
+                  value={formWord}
+                  onChange={(e) => setFormWord(e.target.value)}
+                  placeholder="例如：abandon"
+                  required
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>释义（须含带空格词性，如 v. / n. / modal v. ）</label>
+                <input
+                  className="input"
+                  value={formTrans}
+                  onChange={(e) => setFormTrans(e.target.value)}
+                  placeholder="例如：v. 放弃；抛弃"
+                  required
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>来源标签 (from)</label>
+                <input
+                  className="input"
+                  value={formSource}
+                  onChange={(e) => setFormSource(e.target.value)}
+                  placeholder="例如：CET-4 / 初中 / 手动添加"
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0 }}>
+                <label>难度标签</label>
+                <select className="select" value={formDiff} onChange={(e) => setFormDiff(e.target.value)}>
+                  <option value="">自动识别</option>
+                  <option value="简单">简单</option>
+                  <option value="中等">中等</option>
+                  <option value="较难">较难</option>
+                  <option value="困难">困难</option>
+                </select>
+              </div>
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={saving}>
+              {saving ? '保存中...' : '保存单词'}
+            </button>
+          </form>
+        </div>
+      )}
 
       <div className="card">
         <div className="toolbar">
@@ -192,6 +343,7 @@ export function WordsPage() {
                     <th>词性</th>
                     <th>释义</th>
                     <th>标签</th>
+                    {canManage && <th>操作</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -211,6 +363,24 @@ export function WordsPage() {
                           ) : null}
                         </div>
                       </td>
+                      {canManage && (
+                        <td>
+                          <div className="row-actions">
+                            <button type="button" className="btn btn-outline btn-sm" onClick={() => openEdit(w)}>
+                              <Pencil size={13} />
+                              编辑
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline btn-sm"
+                              style={{ color: 'var(--danger)' }}
+                              onClick={() => void handleDelete(w)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>

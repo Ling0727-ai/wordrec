@@ -58,6 +58,12 @@ export interface StudentAssignment {
   teacher_name: string
   due_date: string
   word_count: number
+  done_count?: number
+  correct_count?: number
+  wrong_count?: number
+  completion_pct?: number
+  status?: 'not_started' | 'in_progress' | 'completed'
+  is_overdue?: boolean
   created_at: string
 }
 
@@ -75,6 +81,8 @@ export interface StudentOverview {
   total_words: number
   mistake_count: number
   due_count: number
+  today_studied?: number
+  streak_days?: number
   total_correct: number
   total_wrong: number
   session_count: number
@@ -198,7 +206,27 @@ export interface AssignmentSummary {
   student_name: string
   due_date: string
   word_count: number
+  done_count?: number
+  correct_count?: number
+  wrong_count?: number
+  completion_pct?: number
+  status?: 'not_started' | 'in_progress' | 'completed'
+  is_overdue?: boolean
   created_at: string
+}
+
+export interface AssignmentWordProgress {
+  wid: number
+  word: string
+  pos: string
+  trans: string
+  state: 'pending' | 'correct' | 'wrong'
+  mistake_times: number
+  last_review_at: string
+}
+
+export interface AssignmentProgressDetail extends AssignmentSummary {
+  words: AssignmentWordProgress[]
 }
 
 export interface AutoDailyTaskItem {

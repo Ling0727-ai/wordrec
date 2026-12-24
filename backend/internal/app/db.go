@@ -30,8 +30,11 @@ func OpenDB(cfg Config) (*sql.DB, error) {
 
 	pragmas := []string{
 		"PRAGMA journal_mode = WAL;",
+		"PRAGMA synchronous = NORMAL;",
 		"PRAGMA foreign_keys = ON;",
 		"PRAGMA busy_timeout = 5000;",
+		"PRAGMA cache_size = -64000;",
+		"PRAGMA temp_store = MEMORY;",
 	}
 	for _, p := range pragmas {
 		if _, err := db.Exec(p); err != nil {
@@ -217,6 +220,11 @@ CREATE INDEX IF NOT EXISTS idx_webhook_configs_owner ON webhook_configs(owner_id
 	}
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_words_source ON words(source)`)
 	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_words_difficulty ON words(difficulty)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_words_word_lower ON words(LOWER(word))`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_assignments_teacher_created ON assignments(teacher_id, created_at DESC)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_assignments_student_created ON assignments(student_id, created_at DESC)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_assignment_words_wid ON assignment_words(wid)`)
+	_, _ = db.Exec(`CREATE INDEX IF NOT EXISTS idx_study_records_uid_created ON study_records(uid, created_at DESC)`)
 	return nil
 }
 

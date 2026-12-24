@@ -271,6 +271,32 @@ func (s *Service) importEntries(entries map[string]string, mode string) (ImportR
 	}
 	defer tx.Rollback()
 
+	existingMap := make(map[string]int64, 1024)
+	erows, err := tx.Query(`SELECT id, LOWER(word) FROM words`)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	for erows.Next() {
+		var id int64
+		var lw string
+		if err := erows.Scan(&id, &lw); err == nil {
+			existingMap[lw] = id
+		}
+	}
+	_ = erows.Close()
+
+	insertStmt, err := tx.Prepare(`INSERT INTO words(word, trans, pos, source, difficulty, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer insertStmt.Close()
+
+	updateStmt, err := tx.Prepare(`UPDATE words SET trans = ?, pos = ?, source = CASE WHEN source = '' THEN '手动导入' ELSE source END, difficulty = CASE WHEN difficulty = '' THEN ? ELSE difficulty END WHERE id = ?`)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer updateStmt.Close()
+
 	for rawWord, rawTrans := range entries {
 		w := strings.TrimSpace(rawWord)
 		tr := strings.TrimSpace(rawTrans)
@@ -288,27 +314,24 @@ func (s *Service) importEntries(entries map[string]string, mode string) (ImportR
 			continue
 		}
 
-		var existingID int64
+		lw := strings.ToLower(w)
 		diff := InferDifficulty(w, pos, "手动导入")
-		err := tx.QueryRow(`SELECT id FROM words WHERE LOWER(word) = LOWER(?)`, w).Scan(&existingID)
-		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := tx.Exec(
-				`INSERT INTO words(word, trans, pos, source, difficulty, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-				w, tr, pos, "手动导入", diff, now,
-			); err != nil {
-				return ImportResult{}, err
-			}
-			res.Inserted++
-		} else if err == nil {
+		if existingID, found := existingMap[lw]; found {
 			if overwrite {
-				if _, err := tx.Exec(`UPDATE words SET trans = ?, pos = ?, source = CASE WHEN source = '' THEN '手动导入' ELSE source END, difficulty = CASE WHEN difficulty = '' THEN ? ELSE difficulty END WHERE id = ?`, tr, pos, diff, existingID); err != nil {
+				if _, err := updateStmt.Exec(tr, pos, diff, existingID); err != nil {
 					return ImportResult{}, err
 				}
 				res.Updated++
 			}
-		} else {
+			continue
+		}
+		insRes, err := insertStmt.Exec(w, tr, pos, "手动导入", diff, now)
+		if err != nil {
 			return ImportResult{}, err
 		}
+		newID, _ := insRes.LastInsertId()
+		existingMap[lw] = newID
+		res.Inserted++
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -350,4 +373,101 @@ func (s *Service) importCSVWithMeta(content, mode, source, difficulty string, li
 		}
 	}
 	return s.importEntriesWithMeta(entries, mode, source, difficulty)
+}
+
+func (s *Service) CreateWord(req UpsertWordRequest) (Word, error) {
+	w := strings.TrimSpace(req.Word)
+	tr := strings.TrimSpace(req.Trans)
+	if w == "" {
+		return Word{}, errors.New("单词不能为空")
+	}
+	pos, ok := ExtractPOS(tr)
+	if !ok {
+		return Word{}, errors.New("释义必须包含带空格的词性标注（如 n. / v. / adj. / modal v. ）")
+	}
+	src := strings.TrimSpace(req.Source)
+	if src == "" {
+		src = "手动添加"
+	}
+	diff := strings.TrimSpace(req.Difficulty)
+	if diff == "" {
+		diff = InferDifficulty(w, pos, src)
+	}
+	var exists int
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM words WHERE LOWER(word) = LOWER(?)`, w).Scan(&exists); err != nil {
+		return Word{}, err
+	}
+	if exists > 0 {
+		return Word{}, errors.New("该单词已存在")
+	}
+	now := timeutil.NowUTC()
+	res, err := s.db.Exec(
+		`INSERT INTO words(word, trans, pos, source, difficulty, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		w, tr, pos, src, diff, now,
+	)
+	if err != nil {
+		return Word{}, err
+	}
+	id, _ := res.LastInsertId()
+	return Word{
+		ID:         id,
+		Word:       w,
+		Trans:      tr,
+		POS:        pos,
+		Source:     src,
+		Difficulty: diff,
+		CreatedAt:  now,
+	}, nil
+}
+
+func (s *Service) UpdateWord(id int64, req UpsertWordRequest) (Word, error) {
+	w := strings.TrimSpace(req.Word)
+	tr := strings.TrimSpace(req.Trans)
+	if w == "" {
+		return Word{}, errors.New("单词不能为空")
+	}
+	pos, ok := ExtractPOS(tr)
+	if !ok {
+		return Word{}, errors.New("释义必须包含带空格的词性标注（如 n. / v. / adj. / modal v. ）")
+	}
+	src := strings.TrimSpace(req.Source)
+	diff := strings.TrimSpace(req.Difficulty)
+	if diff == "" {
+		diff = InferDifficulty(w, pos, src)
+	}
+	var dup int
+	if err := s.db.QueryRow(`SELECT COUNT(1) FROM words WHERE LOWER(word) = LOWER(?) AND id != ?`, w, id).Scan(&dup); err != nil {
+		return Word{}, err
+	}
+	if dup > 0 {
+		return Word{}, errors.New("已存在同名的其他单词")
+	}
+	res, err := s.db.Exec(
+		`UPDATE words SET word = ?, trans = ?, pos = ?, source = ?, difficulty = ? WHERE id = ?`,
+		w, tr, pos, src, diff, id,
+	)
+	if err != nil {
+		return Word{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Word{}, errors.New("单词不存在")
+	}
+	var out Word
+	if err := s.db.QueryRow(
+		`SELECT id, word, trans, pos, source, difficulty, created_at FROM words WHERE id = ?`, id,
+	).Scan(&out.ID, &out.Word, &out.Trans, &out.POS, &out.Source, &out.Difficulty, &out.CreatedAt); err != nil {
+		return Word{}, err
+	}
+	return out, nil
+}
+
+func (s *Service) DeleteWord(id int64) error {
+	res, err := s.db.Exec(`DELETE FROM words WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("单词不存在")
+	}
+	return nil
 }

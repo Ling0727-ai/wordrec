@@ -417,6 +417,37 @@ func (s *Service) importEntriesWithMeta(entries map[string]string, mode, source,
 	}
 	defer tx.Rollback()
 
+	// Preload existing words into memory so duplicate checks are O(1) instead of O(N) full scans per word.
+	type existingRow struct {
+		id   int64
+		diff string
+	}
+	existingMap := make(map[string]existingRow, 4096)
+	erows, err := tx.Query(`SELECT id, LOWER(word), difficulty FROM words`)
+	if err != nil {
+		return res, err
+	}
+	for erows.Next() {
+		var r existingRow
+		var lw string
+		if err := erows.Scan(&r.id, &lw, &r.diff); err == nil {
+			existingMap[lw] = r
+		}
+	}
+	_ = erows.Close()
+
+	insertStmt, err := tx.Prepare(`INSERT INTO words(word, trans, pos, source, difficulty, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return res, err
+	}
+	defer insertStmt.Close()
+
+	updateStmt, err := tx.Prepare(`UPDATE words SET trans = ?, pos = ?, source = ?, difficulty = ? WHERE id = ?`)
+	if err != nil {
+		return res, err
+	}
+	defer updateStmt.Close()
+
 	for rawWord, rawTrans := range entries {
 		word := strings.TrimSpace(rawWord)
 		trans := strings.TrimSpace(rawTrans)
@@ -445,18 +476,14 @@ func (s *Service) importEntriesWithMeta(entries map[string]string, mode, source,
 			diff = InferDifficulty(word, pos, src)
 		}
 
-		var existingID int64
-		var existingDiff string
-		err := tx.QueryRow(`SELECT id, difficulty FROM words WHERE LOWER(word) = LOWER(?)`, word).Scan(&existingID, &existingDiff)
-		if err == nil {
+		lw := strings.ToLower(word)
+		if ex, found := existingMap[lw]; found {
 			if overwrite {
-				finalDiff := pickEasierDifficulty(existingDiff, diff)
-				if _, err := tx.Exec(
-					`UPDATE words SET trans = ?, pos = ?, source = ?, difficulty = ? WHERE id = ?`,
-					trans, pos, src, finalDiff, existingID,
-				); err != nil {
+				finalDiff := pickEasierDifficulty(ex.diff, diff)
+				if _, err := updateStmt.Exec(trans, pos, src, finalDiff, ex.id); err != nil {
 					return res, err
 				}
+				existingMap[lw] = existingRow{id: ex.id, diff: finalDiff}
 				res.Updated++
 			} else {
 				res.Rejected = append(res.Rejected, ImportRejectedItem{
@@ -468,12 +495,12 @@ func (s *Service) importEntriesWithMeta(entries map[string]string, mode, source,
 			continue
 		}
 
-		if _, err := tx.Exec(
-			`INSERT INTO words(word, trans, pos, source, difficulty, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			word, trans, pos, src, diff, now,
-		); err != nil {
+		insRes, err := insertStmt.Exec(word, trans, pos, src, diff, now)
+		if err != nil {
 			return res, err
 		}
+		newID, _ := insRes.LastInsertId()
+		existingMap[lw] = existingRow{id: newID, diff: diff}
 		res.Inserted++
 	}
 

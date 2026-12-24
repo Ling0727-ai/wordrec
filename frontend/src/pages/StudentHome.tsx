@@ -135,6 +135,8 @@ export function StudentHome() {
               : data?.mistake_count
                 ? `当前有 ${data.mistake_count} 个错词待巩固，建议优先完成老师任务或错题复习。`
                 : '保持每天一小步，随时开始今日智能单词练习。'}
+            {' '}今日已背 <strong>{data?.today_studied ?? 0}</strong> 词
+            {(data?.streak_days ?? 0) > 0 ? ` · 已连续打卡 ${data?.streak_days} 天` : ''}
           </p>
         </div>
         <button className="hero-cta" onClick={() => navigate('/study?mode=smart')}>
@@ -281,35 +283,65 @@ export function StudentHome() {
             <div className="empty-state">暂无老师分配的任务</div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {data.assignments.map((a) => (
-                <div
-                  key={a.id}
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                    padding: '12px 14px',
-                    borderRadius: 12,
-                    border: '1px solid var(--border)',
-                    background: 'var(--surface-hover)',
-                  }}
-                >
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 14 }}>{a.title}</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
-                      {a.teacher_name} · {a.word_count} 词 {a.due_date ? `· 截止 ${a.due_date}` : ''}
+              {data.assignments.map((a) => {
+                const pct = a.completion_pct ?? 0
+                const done = a.done_count ?? 0
+                const status = a.status ?? 'not_started'
+                return (
+                  <div
+                    key={a.id}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                      padding: '12px 14px',
+                      borderRadius: 12,
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface-hover)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 600, fontSize: 14 }}>{a.title}</span>
+                          {status === 'completed' ? (
+                            <span className="badge badge-green">已完成</span>
+                          ) : a.is_overdue ? (
+                            <span className="badge badge-red">已逾期</span>
+                          ) : status === 'in_progress' ? (
+                            <span className="badge badge-blue">进行中</span>
+                          ) : (
+                            <span className="badge badge-gray">未开始</span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                          {a.teacher_name} · {done}/{a.word_count} 词 ({pct}%)
+                          {(a.wrong_count ?? 0) > 0 ? ` · 待巩固 ${a.wrong_count} 错词` : ''}
+                          {a.due_date ? ` · 截止 ${a.due_date}` : ''}
+                        </div>
+                      </div>
+                      <button
+                        className={`btn btn-sm ${status === 'completed' ? 'btn-outline' : 'btn-primary'}`}
+                        onClick={() => navigate(`/study?mode=assignment:${a.id}`)}
+                      >
+                        <Play size={13} />
+                        {status === 'completed' ? '再巩固' : status === 'in_progress' ? '继续背' : '去背诵'}
+                      </button>
+                    </div>
+                    <div style={{ height: 5, borderRadius: 999, background: 'rgba(15, 23, 42, 0.08)', overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${pct}%`,
+                          borderRadius: 999,
+                          background: status === 'completed' ? 'var(--success)' : a.is_overdue ? 'var(--danger)' : 'var(--primary)',
+                          transition: 'width 0.25s ease',
+                        }}
+                      />
                     </div>
                   </div>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    onClick={() => navigate(`/study?mode=assignment:${a.id}`)}
-                  >
-                    <Play size={13} />
-                    去背诵
-                  </button>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </div>

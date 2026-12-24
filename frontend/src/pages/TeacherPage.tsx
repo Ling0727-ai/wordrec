@@ -2,6 +2,7 @@ import { Bell, Check, ChevronLeft, ChevronRight, CloudDownload, Copy, KeyRound, 
 import { useEffect, useState } from 'react'
 import {
   apiRequest,
+  AssignmentProgressDetail,
   AssignmentSummary,
   AutoDailyTaskItem,
   ImportResult,
@@ -26,6 +27,7 @@ export function TeacherPage() {
   const [invites, setInvites] = useState<InviteCodeItem[]>([])
   const [inviteCount, setInviteCount] = useState(5)
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([])
+  const [selectedAssignDetail, setSelectedAssignDetail] = useState<AssignmentProgressDetail | null>(null)
   const [editingAssignmentId, setEditingAssignmentId] = useState<number | null>(null)
   const [editAssignTitle, setEditAssignTitle] = useState('')
   const [editAssignDue, setEditAssignDue] = useState('')
@@ -464,6 +466,15 @@ export function TeacherPage() {
     setEditingAssignmentId(a.id)
     setEditAssignTitle(a.title)
     setEditAssignDue(a.due_date || '')
+  }
+
+  const openAssignmentProgress = async (id: number) => {
+    const res = await apiRequest<AssignmentProgressDetail>(`/api/teacher/assignments/${id}/progress`)
+    if (res.ok && res.data) {
+      setSelectedAssignDetail(res.data)
+    } else {
+      setErr(res.error || '获取任务进度失败')
+    }
   }
 
   const saveEditAssignment = async (id: number) => {
@@ -1692,7 +1703,27 @@ export function TeacherPage() {
           </div>
 
           <div className="card">
-            <h3 style={{ margin: '0 0 14px', fontSize: 16 }}>已分配任务</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+              <h3 style={{ margin: 0, fontSize: 16 }}>已分配任务（完成情况）</h3>
+              {assignments.length > 0 && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', fontSize: 12 }}>
+                  <span className="badge badge-green">
+                    已完成 {assignments.filter((a) => a.status === 'completed').length}
+                  </span>
+                  <span className="badge badge-blue">
+                    进行中 {assignments.filter((a) => a.status === 'in_progress').length}
+                  </span>
+                  <span className="badge badge-gray">
+                    未开始 {assignments.filter((a) => (a.status ?? 'not_started') === 'not_started').length}
+                  </span>
+                  {assignments.some((a) => a.is_overdue) && (
+                    <span className="badge badge-red">
+                      逾期 {assignments.filter((a) => a.is_overdue).length}
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
             {!assignments.length ? (
               <div className="empty-state">还没有分配过任务</div>
             ) : (
@@ -1702,7 +1733,7 @@ export function TeacherPage() {
                     <tr>
                       <th>任务</th>
                       <th>学生</th>
-                      <th>词数</th>
+                      <th>完成进度</th>
                       <th>截止</th>
                       <th>操作</th>
                     </tr>
@@ -1710,6 +1741,9 @@ export function TeacherPage() {
                   <tbody>
                     {assignments.map((a) => {
                       const isEditing = editingAssignmentId === a.id
+                      const pct = a.completion_pct ?? 0
+                      const done = a.done_count ?? 0
+                      const status = a.status ?? 'not_started'
                       return (
                         <tr key={a.id}>
                           <td style={{ fontWeight: 600 }}>
@@ -1725,7 +1759,32 @@ export function TeacherPage() {
                             )}
                           </td>
                           <td>{a.student_name}</td>
-                          <td>{a.word_count}</td>
+                          <td style={{ minWidth: 170 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                              {status === 'completed' ? (
+                                <span className="badge badge-green">已完成</span>
+                              ) : a.is_overdue ? (
+                                <span className="badge badge-red">已逾期</span>
+                              ) : status === 'in_progress' ? (
+                                <span className="badge badge-blue">进行中</span>
+                              ) : (
+                                <span className="badge badge-gray">未开始</span>
+                              )}
+                              <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                {done}/{a.word_count} ({pct}%)
+                              </span>
+                            </div>
+                            <div style={{ height: 5, borderRadius: 999, background: 'rgba(15, 23, 42, 0.08)', overflow: 'hidden' }}>
+                              <div
+                                style={{
+                                  height: '100%',
+                                  width: `${pct}%`,
+                                  borderRadius: 999,
+                                  background: status === 'completed' ? 'var(--success)' : a.is_overdue ? 'var(--danger)' : 'var(--primary)',
+                                }}
+                              />
+                            </div>
+                          </td>
                           <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                             {isEditing ? (
                               <input
@@ -1763,6 +1822,14 @@ export function TeacherPage() {
                                   <button
                                     type="button"
                                     className="btn btn-outline btn-sm"
+                                    onClick={() => void openAssignmentProgress(a.id)}
+                                    title="查看逐词完成情况"
+                                  >
+                                    进度详情
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline btn-sm"
                                     onClick={() => startEditAssignment(a)}
                                     title="编辑任务标题或截止日期"
                                   >
@@ -1787,6 +1854,58 @@ export function TeacherPage() {
                     })}
                   </tbody>
                 </table>
+              </div>
+            )}
+
+            {selectedAssignDetail && (
+              <div style={{ marginTop: 16, paddingTop: 16, borderTop: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                  <div>
+                    <strong style={{ fontSize: 15 }}>
+                      「{selectedAssignDetail.title}」· {selectedAssignDetail.student_name}
+                    </strong>
+                    <span style={{ marginLeft: 10, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      已完成 {selectedAssignDetail.done_count}/{selectedAssignDetail.word_count} 词（对 {selectedAssignDetail.correct_count} · 错 {selectedAssignDetail.wrong_count}）
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-outline btn-sm"
+                    onClick={() => setSelectedAssignDetail(null)}
+                  >
+                    <X size={13} />
+                    收起
+                  </button>
+                </div>
+                <div className="table-wrap" style={{ maxHeight: 320, overflowY: 'auto' }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>单词</th>
+                        <th>释义</th>
+                        <th>完成状态</th>
+                        <th>错次</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {selectedAssignDetail.words.map((wp) => (
+                        <tr key={wp.wid}>
+                          <td>
+                            <strong>{wp.word}</strong>{' '}
+                            {wp.pos && <span className="badge badge-blue" style={{ padding: '0 5px', fontSize: 10.5 }}>{wp.pos}</span>}
+                          </td>
+                          <td style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{wp.trans}</td>
+                          <td>
+                            {wp.state === 'correct' && <span className="badge badge-green">已背对</span>}
+                            {wp.state === 'wrong' && <span className="badge badge-red">待重练(错)</span>}
+                            {wp.state === 'pending' && <span className="badge badge-gray">未开始</span>}
+                          </td>
+                          <td>{wp.mistake_times > 0 ? <span className="badge badge-red">{wp.mistake_times} 次</span> : '0'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             )}
           </div>

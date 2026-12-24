@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowRight, CheckCircle2, LogOut, RotateCcw, X } from 'lucide-react'
+import { AlertCircle, ArrowRight, CheckCircle2, LogOut, RotateCcw, Volume2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { apiRequest, MemoryStage, SessionWord } from '../api/client'
@@ -69,6 +69,16 @@ export function StudyPage() {
   const [error, setError] = useState('')
   const [sessionMistakes, setSessionMistakes] = useState<Record<number, SessionMistakeEntry>>({})
   const [showMistakeDrawer, setShowMistakeDrawer] = useState(false)
+  const [wordsSinceCheck, setWordsSinceCheck] = useState(0)
+  const [checkpointBanner, setCheckpointBanner] = useState('')
+  const [accent, setAccent] = useState<'us' | 'uk'>(() => {
+    try {
+      return localStorage.getItem('wordrec_accent') === 'uk' ? 'uk' : 'us'
+    } catch {
+      return 'us'
+    }
+  })
+  const CHECKPOINT_EVERY = 5
 
   const answeredCount = correctCount + wrongCount
   const mistakeList = Object.values(sessionMistakes)
@@ -85,6 +95,8 @@ export function StudyPage() {
       setIsRecheckRound(false)
       setSessionMistakes({})
       setShowMistakeDrawer(false)
+      setWordsSinceCheck(0)
+      setCheckpointBanner('')
     }
     setError('')
     setSelectedWrong(null)
@@ -118,6 +130,8 @@ export function StudyPage() {
       setExhausted(false)
       setSelectedWrong(null)
       setLastFeedback('')
+      setCheckpointBanner('')
+      setWordsSinceCheck(0)
       setIsRecheckRound(true)
       setQueue(target.map((m) => ({ word: m.word, isRecheck: true })))
       setIdx(0)
@@ -128,6 +142,29 @@ export function StudyPage() {
   const nextWord = useCallback(async () => {
     setSelectedWrong(null)
     setLastFeedback('')
+
+    // Every CHECKPOINT_EVERY non-recheck words, force a quick mistake-consolidation checkpoint if unrecovered mistakes exist.
+    const nextSince = currentItem?.isRecheck ? 0 : wordsSinceCheck + 1
+    if (!isRecheckRound && !currentItem?.isRecheck && nextSince >= CHECKPOINT_EVERY && unrecoveredMistakes.length > 0) {
+      const toReview = unrecoveredMistakes.map((m) => m.word)
+      setWordsSinceCheck(0)
+      setCheckpointBanner(`阶段错题巩固：已连背 ${CHECKPOINT_EVERY} 词，先把这 ${toReview.length} 个错词再背一遍再继续！`)
+      setQueue((prev) => {
+        const before = prev.slice(0, idx + 1)
+        const after = prev.slice(idx + 1).filter((q) => !toReview.some((r) => r.id === q.word.id))
+        return [...before, ...toReview.map((w) => ({ word: w, isRecheck: true })), ...after]
+      })
+      setIdx(idx + 1)
+      return
+    }
+
+    if (currentItem?.isRecheck) {
+      setWordsSinceCheck(0)
+    } else {
+      setWordsSinceCheck(nextSince)
+      setCheckpointBanner('')
+    }
+
     if (idx + 1 < queue.length) {
       setIdx(idx + 1)
       return
@@ -137,7 +174,7 @@ export function StudyPage() {
       return
     }
     setExhausted(true)
-  }, [fetchBatch, idx, isRecheckRound, modeParam, queue.length, unrecoveredMistakes.length])
+  }, [currentItem?.isRecheck, fetchBatch, idx, isRecheckRound, modeParam, queue.length, unrecoveredMistakes, wordsSinceCheck])
 
   const chooseOption = useCallback(
     async (opt: string) => {
@@ -214,10 +251,78 @@ export function StudyPage() {
     [current, idx, isRecheckRound, nextWord, rangeLabel, recordId, saving, selectedWrong],
   )
 
-  // Keyboard shortcuts: 1-4 to pick option, E/5 for "我不认识", Enter/Space to continue after wrong answer
+  const toggleAccent = useCallback(() => {
+    setAccent((prev) => {
+      const next = prev === 'us' ? 'uk' : 'us'
+      try {
+        localStorage.setItem('wordrec_accent', next)
+      } catch {
+        // Ignore storage errors.
+      }
+      return next
+    })
+  }, [])
+
+  const speakWithBrowserTTS = useCallback(
+    (text: string) => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window) || !text) return
+      try {
+        window.speechSynthesis.cancel()
+        const utter = new SpeechSynthesisUtterance(text)
+        const targetLang = accent === 'uk' ? 'en-GB' : 'en-US'
+        utter.lang = targetLang
+        utter.rate = 0.94
+        const voices = window.speechSynthesis.getVoices()
+        const candidates = voices.filter((v) => v.lang.toLowerCase().startsWith(targetLang.toLowerCase().slice(0, 2)))
+        const preferred =
+          candidates.find((v) => /natural|neural|online|aria|jenny|samantha|google/i.test(v.name) && v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+          candidates.find((v) => v.lang.toLowerCase() === targetLang.toLowerCase()) ||
+          candidates[0]
+        if (preferred) utter.voice = preferred
+        window.speechSynthesis.speak(utter)
+      } catch {
+        // Ignore speech synthesis errors on restricted browsers.
+      }
+    },
+    [accent],
+  )
+
+  // Client-side only audio playback (zero backend traffic):
+  // 1) Try real-human dictionary audio directly from browser; 2) fallback to best available browser TTS voice.
+  const speakWord = useCallback(
+    (text: string) => {
+      const clean = text.trim()
+      if (!clean) return
+      try {
+        const typeParam = accent === 'uk' ? 1 : 2
+        const audio = new Audio(`https://dict.youdao.com/dictvoice?audio=${encodeURIComponent(clean)}&type=${typeParam}`)
+        let fellBack = false
+        const fallback = () => {
+          if (fellBack) return
+          fellBack = true
+          speakWithBrowserTTS(clean)
+        }
+        audio.onerror = fallback
+        const p = audio.play()
+        if (p && typeof p.catch === 'function') {
+          p.catch(fallback)
+        }
+      } catch {
+        speakWithBrowserTTS(clean)
+      }
+    },
+    [accent, speakWithBrowserTTS],
+  )
+
+  // Keyboard shortcuts: 1-4 to pick option, E/5 for "我不认识", S to pronounce, Enter/Space to continue after wrong answer
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (exhausted || loading || !current || showMistakeDrawer) return
+      if (e.key === 's' || e.key === 'S') {
+        e.preventDefault()
+        speakWord(current.word)
+        return
+      }
       if (selectedWrong === null && ['1', '2', '3', '4'].includes(e.key)) {
         const optionIdx = Number(e.key) - 1
         if (current.options[optionIdx]) {
@@ -234,7 +339,7 @@ export function StudyPage() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [chooseOption, current, exhausted, loading, nextWord, selectedWrong, showMistakeDrawer])
+  }, [chooseOption, current, exhausted, loading, nextWord, selectedWrong, showMistakeDrawer, speakWord])
 
   const changeMode = (m: string) => {
     setSearchParams({ mode: m })
@@ -440,6 +545,11 @@ export function StudyPage() {
           >
             <span>
               已答 <strong>{answeredCount}</strong> 次 · 进度 <strong>{Math.min(idx + 1, queue.length)}</strong>/{queue.length}
+              {!isRecheckRound && !currentItem.isRecheck && unrecoveredMistakes.length > 0 && (
+                <span style={{ marginLeft: 8, color: 'var(--warning)', fontWeight: 600 }}>
+                  · 距错题巩固 {Math.max(1, CHECKPOINT_EVERY - wordsSinceCheck)} 词
+                </span>
+              )}
             </span>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               {currentItem.isRecheck && <span className="badge badge-red">本轮错题复查</span>}
@@ -455,7 +565,44 @@ export function StudyPage() {
             </div>
           </div>
 
-          <div className="study-word">{current.word}</div>
+          {checkpointBanner && currentItem.isRecheck && (
+            <div
+              style={{
+                marginBottom: 10,
+                padding: '8px 12px',
+                borderRadius: 10,
+                background: 'var(--warning-soft)',
+                color: 'var(--warning)',
+                fontSize: 12.5,
+                fontWeight: 600,
+                textAlign: 'center',
+              }}
+            >
+              {checkpointBanner}
+            </div>
+          )}
+
+          <div className="study-word" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
+            <span>{current.word}</span>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={() => speakWord(current.word)}
+              title="朗读单词（快捷键 S，优先真人发音）"
+              style={{ borderRadius: 999, padding: '6px 8px' }}
+            >
+              <Volume2 size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={toggleAccent}
+              title="切换美音 / 英音"
+              style={{ borderRadius: 999, padding: '4px 9px', fontSize: 11.5 }}
+            >
+              {accent === 'uk' ? '英' : '美'}
+            </button>
+          </div>
           <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
             {current.pos ? <span className="badge badge-blue">{current.pos}</span> : '请选择正确释义'}
           </div>

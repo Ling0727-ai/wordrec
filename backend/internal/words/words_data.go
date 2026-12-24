@@ -59,6 +59,13 @@ type CalibrateResult struct {
 	Updated     int `json:"updated"`
 }
 
+type UpsertWordRequest struct {
+	Word       string `json:"word"`
+	Trans      string `json:"trans"`
+	Source     string `json:"source"`
+	Difficulty string `json:"difficulty"`
+}
+
 type WordListResult struct {
 	Items    []Word `json:"items"`
 	Total    int    `json:"total"`

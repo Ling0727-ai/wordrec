@@ -99,6 +99,40 @@ func (h *Handler) ResetRecords(c *gin.Context) {
 	httpx.Message(c, "已重置该用户的答题记录与错题本")
 }
 
+func (h *Handler) ResetPassword(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的用户 ID")
+		return
+	}
+	var req struct {
+		NewPassword string `json:"new_password"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	if err := h.svc.ResetUserPassword(id, req.NewPassword); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Message(c, "已重置该用户密码")
+}
+
+func (h *Handler) DeleteUser(c *gin.Context) {
+	actor, _ := auth.CurrentUser(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的用户 ID")
+		return
+	}
+	if err := h.svc.DeleteUser(actor.ID, id); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Message(c, "用户已删除")
+}
+
 func (h *Handler) LoginLogs(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
 	items, err := h.svc.ListLoginLogs(limit)

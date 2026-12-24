@@ -38,13 +38,34 @@ type UpdateAssignmentRequest struct {
 }
 
 type AssignmentSummary struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	StudentID   int64  `json:"student_id"`
-	StudentName string `json:"student_name"`
-	DueDate     string `json:"due_date"`
-	WordCount   int    `json:"word_count"`
-	CreatedAt   string `json:"created_at"`
+	ID            int64  `json:"id"`
+	Title         string `json:"title"`
+	StudentID     int64  `json:"student_id"`
+	StudentName   string `json:"student_name"`
+	DueDate       string `json:"due_date"`
+	WordCount     int    `json:"word_count"`
+	DoneCount     int    `json:"done_count"`
+	CorrectCount  int    `json:"correct_count"`
+	WrongCount    int    `json:"wrong_count"`
+	CompletionPct int    `json:"completion_pct"`
+	Status        string `json:"status"` // "not_started" | "in_progress" | "completed"
+	IsOverdue     bool   `json:"is_overdue"`
+	CreatedAt     string `json:"created_at"`
+}
+
+type AssignmentWordProgress struct {
+	WID          int64  `json:"wid"`
+	Word         string `json:"word"`
+	POS          string `json:"pos"`
+	Trans        string `json:"trans"`
+	State        string `json:"state"` // "pending" | "correct" | "wrong"
+	MistakeTimes int    `json:"mistake_times"`
+	LastReviewAt string `json:"last_review_at"`
+}
+
+type AssignmentProgressDetail struct {
+	AssignmentSummary
+	Words []AssignmentWordProgress `json:"words"`
 }
 
 type StudentRecordDetail struct {

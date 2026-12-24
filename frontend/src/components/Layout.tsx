@@ -1,5 +1,7 @@
-import { AlertCircle, GraduationCap, Home, LogOut, Search, Shield, Users } from 'lucide-react'
+import { AlertCircle, GraduationCap, Home, KeyRound, LogOut, Search, Shield, Users, X } from 'lucide-react'
+import { FormEvent, useState } from 'react'
 import { Link, NavLink, useNavigate } from 'react-router-dom'
+import { apiRequest } from '../api/client'
 import { useAuth } from '../context/AuthContext'
 
 const roleLabelMap: Record<string, string> = {
@@ -11,10 +13,35 @@ const roleLabelMap: Record<string, string> = {
 export function Layout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
+  const [showPwd, setShowPwd] = useState(false)
+  const [oldPwd, setOldPwd] = useState('')
+  const [newPwd, setNewPwd] = useState('')
+  const [pwdMsg, setPwdMsg] = useState('')
+  const [pwdErr, setPwdErr] = useState('')
+  const [pwdSaving, setPwdSaving] = useState(false)
 
   const handleLogout = () => {
     logout()
     navigate('/login')
+  }
+
+  const handleChangePwd = async (e: FormEvent) => {
+    e.preventDefault()
+    setPwdMsg('')
+    setPwdErr('')
+    setPwdSaving(true)
+    const res = await apiRequest('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ old_password: oldPwd, new_password: newPwd }),
+    })
+    setPwdSaving(false)
+    if (res.ok) {
+      setPwdMsg('密码已修改成功')
+      setOldPwd('')
+      setNewPwd('')
+    } else {
+      setPwdErr(res.error || '修改密码失败')
+    }
   }
 
   return (
@@ -51,10 +78,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 </>
               )}
               {(user.role === 'mini-admin' || user.role === 'admin') && (
-                <NavLink to="/teacher" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
-                  <Users size={15} />
-                  老师工作台
-                </NavLink>
+                <>
+                  <NavLink to="/teacher" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                    <Users size={15} />
+                    老师工作台
+                  </NavLink>
+                  <NavLink to="/words" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
+                    <Search size={15} />
+                    词库管理
+                  </NavLink>
+                </>
               )}
               {user.role === 'admin' && (
                 <NavLink to="/admin" className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
@@ -69,6 +102,18 @@ export function Layout({ children }: { children: React.ReactNode }) {
             <div className="user-area">
               <span className={`role-pill ${user.role}`}>{roleLabelMap[user.role] || user.role}</span>
               <span className="user-name">{user.name}</span>
+              <button
+                className="btn btn-outline btn-sm"
+                onClick={() => {
+                  setPwdMsg('')
+                  setPwdErr('')
+                  setShowPwd((v) => !v)
+                }}
+                title="修改密码"
+              >
+                <KeyRound size={14} />
+                改密
+              </button>
               <button className="btn btn-outline btn-sm" onClick={handleLogout}>
                 <LogOut size={14} />
                 退出
@@ -78,7 +123,48 @@ export function Layout({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className="container">{children}</main>
+      <main className="container">
+        {showPwd && user && (
+          <div className="card" style={{ marginBottom: 16 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 style={{ margin: 0, fontSize: 15 }}>修改登录密码</h3>
+              <button type="button" className="btn btn-outline btn-sm" onClick={() => setShowPwd(false)}>
+                <X size={14} />
+                关闭
+              </button>
+            </div>
+            {pwdErr && <div className="alert alert-error">{pwdErr}</div>}
+            {pwdMsg && <div className="alert alert-success">{pwdMsg}</div>}
+            <form onSubmit={handleChangePwd} style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+              <div className="field" style={{ marginBottom: 0, flex: '1 1 180px' }}>
+                <label>原密码</label>
+                <input
+                  className="input"
+                  type="password"
+                  value={oldPwd}
+                  onChange={(e) => setOldPwd(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 0, flex: '1 1 180px' }}>
+                <label>新密码（至少 6 位）</label>
+                <input
+                  className="input"
+                  type="password"
+                  value={newPwd}
+                  onChange={(e) => setNewPwd(e.target.value)}
+                  minLength={6}
+                  required
+                />
+              </div>
+              <button type="submit" className="btn btn-primary" disabled={pwdSaving}>
+                {pwdSaving ? '保存中...' : '确认修改'}
+              </button>
+            </form>
+          </div>
+        )}
+        {children}
+      </main>
 
       {user && (
         <nav className="mobile-bottom-nav" aria-label="移动端导航">
@@ -103,10 +189,16 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </>
           )}
           {(user.role === 'mini-admin' || user.role === 'admin') && (
-            <NavLink to="/teacher" className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
-              <Users size={20} />
-              <span>老师端</span>
-            </NavLink>
+            <>
+              <NavLink to="/teacher" className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
+                <Users size={20} />
+                <span>老师端</span>
+              </NavLink>
+              <NavLink to="/words" className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>
+                <Search size={20} />
+                <span>词库</span>
+              </NavLink>
+            </>
           )}
           {user.role === 'admin' && (
             <NavLink to="/admin" className={({ isActive }) => `mobile-nav-item ${isActive ? 'active' : ''}`}>

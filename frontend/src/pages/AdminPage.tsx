@@ -1,4 +1,4 @@
-import { Activity, Bell, RotateCcw, Shield, UserPlus, X } from 'lucide-react'
+import { Activity, Bell, KeyRound, RotateCcw, Shield, Trash2, UserPlus, X } from 'lucide-react'
 import { FormEvent, useEffect, useState } from 'react'
 import { AdminSummary, apiRequest, LoginLogRow, Role, User } from '../api/client'
 import { WebhookPanel } from '../components/WebhookPanel'
@@ -99,6 +99,39 @@ export function AdminPage() {
       setMsg(`已重置「${u.name}」的答题记录与错题本`)
     } else {
       setErr(res.error || '重置失败')
+    }
+  }
+
+  const resetPassword = async (u: User) => {
+    const newPassword = window.prompt(`为「${u.name}」(@${u.username}) 设置新密码（至少 6 位）：`)
+    if (newPassword === null) return
+    if (newPassword.length < 6) {
+      setErr('新密码长度至少 6 位')
+      return
+    }
+    setMsg('')
+    setErr('')
+    const res = await apiRequest(`/api/admin/users/${u.id}/reset-password`, {
+      method: 'POST',
+      body: JSON.stringify({ new_password: newPassword }),
+    })
+    if (res.ok) {
+      setMsg(`已重置「${u.name}」的密码`)
+    } else {
+      setErr(res.error || '重置密码失败')
+    }
+  }
+
+  const deleteUser = async (u: User) => {
+    if (!window.confirm(`确定永久删除账号「${u.name}」(@${u.username}) 吗？此操作不可撤销。`)) return
+    setMsg('')
+    setErr('')
+    const res = await apiRequest(`/api/admin/users/${u.id}`, { method: 'DELETE' })
+    if (res.ok) {
+      setMsg(`已删除账号「${u.name}」`)
+      void loadAll()
+    } else {
+      setErr(res.error || '删除失败')
     }
   }
 
@@ -271,9 +304,21 @@ export function AdminPage() {
                           <button className="btn btn-outline btn-sm" onClick={() => toggleStatus(u)}>
                             {u.is_active ? '禁用' : '启用'}
                           </button>
+                          <button className="btn btn-outline btn-sm" onClick={() => void resetPassword(u)}>
+                            <KeyRound size={13} />
+                            重置密码
+                          </button>
                           <button className="btn btn-danger btn-sm" onClick={() => resetRecords(u)}>
                             <RotateCcw size={13} />
-                            重置答题记录
+                            重置记录
+                          </button>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            style={{ color: 'var(--danger)' }}
+                            onClick={() => void deleteUser(u)}
+                            title="删除用户"
+                          >
+                            <Trash2 size={13} />
                           </button>
                         </div>
                       </td>

@@ -3,6 +3,7 @@ package app
 import (
 	"database/sql"
 	"net/http"
+	"time"
 
 	"wordrec/common/httpx"
 	"wordrec/internal/admin"
@@ -56,6 +57,7 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 		authed.Use(authH.RequireAuth())
 		{
 			authed.GET("/auth/me", authH.Me)
+			authed.POST("/auth/change-password", authH.ChangePassword)
 
 			// Shared word bank browsing
 			authed.GET("/words", wordsH.List)
@@ -81,6 +83,9 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/students", teacherH.Students)
 				teacherGroup.GET("/students/:id", teacherH.StudentDetail)
 				teacherGroup.POST("/words/import", wordsH.Import)
+				teacherGroup.POST("/words", wordsH.CreateWord)
+				teacherGroup.PATCH("/words/:id", wordsH.UpdateWord)
+				teacherGroup.DELETE("/words/:id", wordsH.DeleteWord)
 				teacherGroup.GET("/words/presets", wordsH.ListPresets)
 				teacherGroup.POST("/words/pull", wordsH.PullWordBank)
 				teacherGroup.POST("/words/auto-tag", wordsH.AutoTag)
@@ -89,6 +94,7 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				teacherGroup.GET("/invites", teacherH.ListInvites)
 				teacherGroup.POST("/assignments", teacherH.CreateAssignment)
 				teacherGroup.GET("/assignments", teacherH.ListAssignments)
+				teacherGroup.GET("/assignments/:id/progress", teacherH.AssignmentProgress)
 				teacherGroup.PATCH("/assignments/:id", teacherH.UpdateAssignment)
 				teacherGroup.DELETE("/assignments/:id", teacherH.DeleteAssignment)
 				teacherGroup.POST("/auto-tasks", teacherH.CreateAutoDailyTasks)
@@ -113,6 +119,8 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 				adminGroup.PATCH("/users/:id/role", adminH.UpdateRole)
 				adminGroup.PATCH("/users/:id/status", adminH.UpdateStatus)
 				adminGroup.POST("/users/:id/reset-records", adminH.ResetRecords)
+				adminGroup.POST("/users/:id/reset-password", adminH.ResetPassword)
+				adminGroup.DELETE("/users/:id", adminH.DeleteUser)
 				adminGroup.GET("/login-logs", adminH.LoginLogs)
 				adminGroup.GET("/webhooks", notifyH.List)
 				adminGroup.POST("/webhooks", notifyH.Create)
@@ -125,6 +133,25 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 	}
 
 	return r
+}
+
+// RunDailyTaskScheduler periodically generates due auto-daily assignments for all active rules.
+func RunDailyTaskScheduler(db *sql.DB, interval time.Duration, stop <-chan struct{}) {
+	teacherSvc := teacher.NewService(db)
+	notifySvc := notify.NewService(db)
+	teacherSvc.SetNotifyHook(notifySvc.DispatchForOwner)
+
+	teacherSvc.EnsureAllActiveDailyTasks()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			teacherSvc.EnsureAllActiveDailyTasks()
+		case <-stop:
+			return
+		}
+	}
 }
 
 func corsMiddleware(allowedOrigin string) gin.HandlerFunc {

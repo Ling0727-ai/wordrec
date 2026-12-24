@@ -107,6 +107,52 @@ func (h *Handler) CalibrateDifficulty(c *gin.Context) {
 	httpx.OK(c, res)
 }
 
+func (h *Handler) CreateWord(c *gin.Context) {
+	var req UpsertWordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	w, err := h.svc.CreateWord(req)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Created(c, w)
+}
+
+func (h *Handler) UpdateWord(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的单词 ID")
+		return
+	}
+	var req UpsertWordRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	w, err := h.svc.UpdateWord(id, req)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, w)
+}
+
+func (h *Handler) DeleteWord(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的单词 ID")
+		return
+	}
+	if err := h.svc.DeleteWord(id); err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.Message(c, "单词已删除")
+}
+
 func (h *Handler) Import(c *gin.Context) {
 	format := strings.ToLower(strings.TrimSpace(c.DefaultQuery("format", "auto")))
 	mode := c.DefaultQuery("mode", "skip")

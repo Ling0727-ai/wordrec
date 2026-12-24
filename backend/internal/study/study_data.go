@@ -73,18 +73,26 @@ type MistakeItem struct {
 }
 
 type StudentAssignment struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	TeacherName string `json:"teacher_name"`
-	DueDate     string `json:"due_date"`
-	WordCount   int    `json:"word_count"`
-	CreatedAt   string `json:"created_at"`
+	ID            int64  `json:"id"`
+	Title         string `json:"title"`
+	TeacherName   string `json:"teacher_name"`
+	DueDate       string `json:"due_date"`
+	WordCount     int    `json:"word_count"`
+	DoneCount     int    `json:"done_count"`
+	CorrectCount  int    `json:"correct_count"`
+	WrongCount    int    `json:"wrong_count"`
+	CompletionPct int    `json:"completion_pct"`
+	Status        string `json:"status"` // "not_started" | "in_progress" | "completed"
+	IsOverdue     bool   `json:"is_overdue"`
+	CreatedAt     string `json:"created_at"`
 }
 
 type StudentOverview struct {
 	TotalWords    int                 `json:"total_words"`
 	MistakeCount  int                 `json:"mistake_count"`
 	DueCount      int                 `json:"due_count"`
+	TodayStudied  int                 `json:"today_studied"`
+	StreakDays    int                 `json:"streak_days"`
 	TotalCorrect  int                 `json:"total_correct"`
 	TotalWrong    int                 `json:"total_wrong"`
 	SessionCount  int                 `json:"session_count"`

@@ -340,14 +340,46 @@ func (s *Service) CreateAssignment(teacherID int64, req CreateAssignmentRequest)
 	return created, nil
 }
 
+func fillAssignmentStatus(a *AssignmentSummary, today string) {
+	if a.WordCount <= 0 {
+		a.CompletionPct = 0
+		a.Status = "not_started"
+	} else {
+		a.CompletionPct = (a.DoneCount * 100) / a.WordCount
+		if a.CompletionPct > 100 {
+			a.CompletionPct = 100
+		}
+		switch {
+		case a.DoneCount >= a.WordCount:
+			a.Status = "completed"
+		case a.DoneCount > 0:
+			a.Status = "in_progress"
+		default:
+			a.Status = "not_started"
+		}
+	}
+	a.IsOverdue = a.DueDate != "" && a.DueDate < today && a.Status != "completed"
+}
+
 func (s *Service) ListAssignments(teacherID int64, isAdmin bool) ([]AssignmentSummary, error) {
 	var rows *sql.Rows
 	var err error
 	base := `
-		SELECT a.id, a.title, a.student_id, u.name, COALESCE(a.due_date, ''), COUNT(aw.wid), a.created_at
+		SELECT
+			a.id,
+			a.title,
+			a.student_id,
+			u.name,
+			COALESCE(a.due_date, ''),
+			COUNT(aw.wid),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL AND wm.last_result = 1 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL AND wm.last_result = 0 THEN 1 ELSE 0 END), 0),
+			a.created_at
 		FROM assignments a
 		INNER JOIN users u ON u.id = a.student_id
 		LEFT JOIN assignment_words aw ON aw.assignment_id = a.id
+		LEFT JOIN word_memory wm ON wm.wid = aw.wid AND wm.uid = a.student_id
 	`
 	if isAdmin {
 		rows, err = s.db.Query(base + ` GROUP BY a.id ORDER BY a.created_at DESC LIMIT 100`)
@@ -359,15 +391,99 @@ func (s *Service) ListAssignments(teacherID int64, isAdmin bool) ([]AssignmentSu
 	}
 	defer rows.Close()
 
+	today := time.Now().UTC().Format("2006-01-02")
 	out := make([]AssignmentSummary, 0)
 	for rows.Next() {
 		var a AssignmentSummary
-		if err := rows.Scan(&a.ID, &a.Title, &a.StudentID, &a.StudentName, &a.DueDate, &a.WordCount, &a.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&a.ID, &a.Title, &a.StudentID, &a.StudentName, &a.DueDate,
+			&a.WordCount, &a.DoneCount, &a.CorrectCount, &a.WrongCount, &a.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
+		fillAssignmentStatus(&a, today)
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+func (s *Service) GetAssignmentProgress(teacherID int64, isAdmin bool, assignmentID int64) (AssignmentProgressDetail, error) {
+	var detail AssignmentProgressDetail
+	var err error
+	query := `
+		SELECT
+			a.id,
+			a.title,
+			a.student_id,
+			u.name,
+			COALESCE(a.due_date, ''),
+			COUNT(aw.wid),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL AND wm.last_result = 1 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL AND wm.last_result = 0 THEN 1 ELSE 0 END), 0),
+			a.created_at
+		FROM assignments a
+		INNER JOIN users u ON u.id = a.student_id
+		LEFT JOIN assignment_words aw ON aw.assignment_id = a.id
+		LEFT JOIN word_memory wm ON wm.wid = aw.wid AND wm.uid = a.student_id
+		WHERE a.id = ?
+	`
+	if !isAdmin {
+		query += ` AND a.teacher_id = ?`
+		err = s.db.QueryRow(query+` GROUP BY a.id`, assignmentID, teacherID).Scan(
+			&detail.ID, &detail.Title, &detail.StudentID, &detail.StudentName, &detail.DueDate,
+			&detail.WordCount, &detail.DoneCount, &detail.CorrectCount, &detail.WrongCount, &detail.CreatedAt,
+		)
+	} else {
+		err = s.db.QueryRow(query+` GROUP BY a.id`, assignmentID).Scan(
+			&detail.ID, &detail.Title, &detail.StudentID, &detail.StudentName, &detail.DueDate,
+			&detail.WordCount, &detail.DoneCount, &detail.CorrectCount, &detail.WrongCount, &detail.CreatedAt,
+		)
+	}
+	if err != nil {
+		return AssignmentProgressDetail{}, errors.New("任务不存在或无权限")
+	}
+	fillAssignmentStatus(&detail.AssignmentSummary, time.Now().UTC().Format("2006-01-02"))
+
+	detail.Words = make([]AssignmentWordProgress, 0)
+	rows, err := s.db.Query(`
+		SELECT
+			w.id,
+			w.word,
+			w.pos,
+			w.trans,
+			CASE
+				WHEN wm.wid IS NULL THEN 'pending'
+				WHEN wm.last_result = 1 THEN 'correct'
+				ELSE 'wrong'
+			END,
+			COALESCE(m.times, 0),
+			COALESCE(wm.last_review_at, '')
+		FROM assignment_words aw
+		INNER JOIN assignments a ON a.id = aw.assignment_id
+		INNER JOIN words w ON w.id = aw.wid
+		LEFT JOIN word_memory wm ON wm.wid = w.id AND wm.uid = a.student_id
+		LEFT JOIN mistake_book m ON m.wid = w.id AND m.uid = a.student_id
+		WHERE aw.assignment_id = ?
+		ORDER BY
+			CASE
+				WHEN wm.wid IS NULL THEN 1
+				WHEN wm.last_result = 0 THEN 0
+				ELSE 2
+			END ASC,
+			w.id ASC
+	`, assignmentID)
+	if err != nil {
+		return AssignmentProgressDetail{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var wp AssignmentWordProgress
+		if err := rows.Scan(&wp.WID, &wp.Word, &wp.POS, &wp.Trans, &wp.State, &wp.MistakeTimes, &wp.LastReviewAt); err == nil {
+			detail.Words = append(detail.Words, wp)
+		}
+	}
+	return detail, nil
 }
 
 func (s *Service) UpdateAssignment(teacherID int64, isAdmin bool, id int64, req UpdateAssignmentRequest) error {
@@ -540,6 +656,39 @@ func (s *Service) EnsureDailyTasksForStudent(studentID int64) {
 		tz, lastDate                     string
 		wordCount                        int
 		excludeStudied                   bool
+	}
+	rules := make([]rule, 0)
+	for rows.Next() {
+		var r rule
+		var ex int
+		if err := rows.Scan(&r.id, &r.teacherID, &r.studentID, &r.titlePrefix, &r.wordCount, &r.pos, &r.source, &r.diff, &ex, &r.tz, &r.lastDate); err == nil {
+			r.excludeStudied = ex == 1
+			rules = append(rules, r)
+		}
+	}
+	_ = rows.Close()
+
+	for _, r := range rules {
+		_, _ = s.generateDailyTaskFromRule(r.id, r.teacherID, r.studentID, r.titlePrefix, r.wordCount, r.pos, r.source, r.diff, r.excludeStudied, r.tz, r.lastDate)
+	}
+}
+
+// EnsureAllActiveDailyTasks scans all active auto-daily rules across all students (used by background scheduler).
+func (s *Service) EnsureAllActiveDailyTasks() {
+	rows, err := s.db.Query(`
+		SELECT id, teacher_id, student_id, title_prefix, word_count, pos, source, difficulty, exclude_studied, timezone, last_generated_date
+		FROM auto_daily_tasks
+		WHERE is_active = 1
+	`)
+	if err != nil {
+		return
+	}
+	type rule struct {
+		id, teacherID, studentID       int64
+		titlePrefix, pos, source, diff string
+		tz, lastDate                   string
+		wordCount                      int
+		excludeStudied                 bool
 	}
 	rules := make([]rule, 0)
 	for rows.Next() {

@@ -250,3 +250,26 @@ func (s *Service) writeLoginLog(uid *int64, username, role, ip, ua string, succe
 		uid, username, role, ip, ua, okInt, reason, timeutil.NowUTC(),
 	)
 }
+
+func (s *Service) ChangePassword(uid int64, oldPassword, newPassword string) error {
+	if len(newPassword) < 6 {
+		return errors.New("新密码长度至少 6 位")
+	}
+	var hash, salt string
+	if err := s.db.QueryRow(`SELECT password, salt FROM users WHERE id = ?`, uid).Scan(&hash, &salt); err != nil {
+		return errors.New("用户不存在")
+	}
+	if !crypto.VerifyPassword(oldPassword, salt, hash) {
+		return errors.New("原密码不正确")
+	}
+	newSalt, err := crypto.GenerateSalt()
+	if err != nil {
+		return err
+	}
+	newHash := crypto.HashPassword(newPassword, newSalt)
+	_, err = s.db.Exec(
+		`UPDATE users SET password = ?, salt = ?, updated_at = ? WHERE id = ?`,
+		newHash, newSalt, timeutil.NowUTC(), uid,
+	)
+	return err
+}

@@ -97,10 +97,42 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 	_ = s.db.QueryRow(`SELECT COUNT(1) FROM words`).Scan(&ov.TotalWords)
 	_ = s.db.QueryRow(`SELECT COUNT(1) FROM mistake_book WHERE uid = ?`, uid).Scan(&ov.MistakeCount)
 	_ = s.db.QueryRow(`SELECT COUNT(1) FROM word_memory WHERE uid = ? AND next_review_at <= ?`, uid, nowStr).Scan(&ov.DueCount)
+	todayPrefix := now.Format("2006-01-02") + "%"
+	_ = s.db.QueryRow(`SELECT COUNT(1) FROM word_memory WHERE uid = ? AND last_review_at LIKE ?`, uid, todayPrefix).Scan(&ov.TodayStudied)
 	_ = s.db.QueryRow(
 		`SELECT COALESCE(SUM(cc),0), COALESCE(SUM(ic),0), COUNT(1) FROM study_records WHERE uid = ?`,
 		uid,
 	).Scan(&ov.TotalCorrect, &ov.TotalWrong, &ov.SessionCount)
+
+	// Calculate consecutive study streak days (UTC date buckets from study_records + word_memory).
+	dateSet := make(map[string]struct{})
+	drows, derr := s.db.Query(`
+		SELECT DISTINCT substr(created_at, 1, 10) FROM study_records WHERE uid = ?
+		UNION
+		SELECT DISTINCT substr(last_review_at, 1, 10) FROM word_memory WHERE uid = ?
+	`, uid, uid)
+	if derr == nil {
+		defer drows.Close()
+		for drows.Next() {
+			var ds string
+			if err := drows.Scan(&ds); err == nil && len(ds) == 10 {
+				dateSet[ds] = struct{}{}
+			}
+		}
+	}
+	streak := 0
+	cursor := now
+	if _, ok := dateSet[cursor.Format("2006-01-02")]; !ok {
+		cursor = cursor.AddDate(0, 0, -1)
+	}
+	for {
+		if _, ok := dateSet[cursor.Format("2006-01-02")]; !ok {
+			break
+		}
+		streak++
+		cursor = cursor.AddDate(0, 0, -1)
+	}
+	ov.StreakDays = streak
 
 	// Average current retention across studied words.
 	mrows, err := s.db.Query(`
@@ -129,10 +161,20 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 
 	ov.Assignments = make([]StudentAssignment, 0)
 	arows, err := s.db.Query(`
-		SELECT a.id, a.title, u.name, COALESCE(a.due_date, ''), COUNT(aw.wid), a.created_at
+		SELECT
+			a.id,
+			a.title,
+			u.name,
+			COALESCE(a.due_date, ''),
+			COUNT(aw.wid),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL AND wm.last_result = 1 THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN wm.wid IS NOT NULL AND wm.last_result = 0 THEN 1 ELSE 0 END), 0),
+			a.created_at
 		FROM assignments a
 		INNER JOIN users u ON u.id = a.teacher_id
 		LEFT JOIN assignment_words aw ON aw.assignment_id = a.id
+		LEFT JOIN word_memory wm ON wm.wid = aw.wid AND wm.uid = a.student_id
 		WHERE a.student_id = ?
 		GROUP BY a.id
 		ORDER BY a.created_at DESC
@@ -140,9 +182,30 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 	`, uid)
 	if err == nil {
 		defer arows.Close()
+		today := now.Format("2006-01-02")
 		for arows.Next() {
 			var a StudentAssignment
-			if err := arows.Scan(&a.ID, &a.Title, &a.TeacherName, &a.DueDate, &a.WordCount, &a.CreatedAt); err == nil {
+			if err := arows.Scan(
+				&a.ID, &a.Title, &a.TeacherName, &a.DueDate,
+				&a.WordCount, &a.DoneCount, &a.CorrectCount, &a.WrongCount, &a.CreatedAt,
+			); err == nil {
+				if a.WordCount > 0 {
+					a.CompletionPct = (a.DoneCount * 100) / a.WordCount
+					if a.CompletionPct > 100 {
+						a.CompletionPct = 100
+					}
+					switch {
+					case a.DoneCount >= a.WordCount:
+						a.Status = "completed"
+					case a.DoneCount > 0:
+						a.Status = "in_progress"
+					default:
+						a.Status = "not_started"
+					}
+				} else {
+					a.Status = "not_started"
+				}
+				a.IsOverdue = a.DueDate != "" && a.DueDate < today && a.Status != "completed"
 				ov.Assignments = append(ov.Assignments, a)
 			}
 		}

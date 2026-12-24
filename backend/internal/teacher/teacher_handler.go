@@ -89,6 +89,21 @@ func (h *Handler) ListAssignments(c *gin.Context) {
 	httpx.OK(c, items)
 }
 
+func (h *Handler) AssignmentProgress(c *gin.Context) {
+	u, _ := auth.CurrentUser(c)
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		httpx.BadRequest(c, "无效的任务 ID")
+		return
+	}
+	detail, err := h.svc.GetAssignmentProgress(u.ID, u.Role == auth.RoleAdmin, id)
+	if err != nil {
+		httpx.NotFound(c, err.Error())
+		return
+	}
+	httpx.OK(c, detail)
+}
+
 func (h *Handler) UpdateAssignment(c *gin.Context) {
 	u, _ := auth.CurrentUser(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)

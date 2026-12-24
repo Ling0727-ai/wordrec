@@ -188,6 +188,42 @@ func (s *Service) ResetUserRecords(targetID int64) error {
 	return tx.Commit()
 }
 
+func (s *Service) ResetUserPassword(targetID int64, newPassword string) error {
+	if len(newPassword) < 6 {
+		return errors.New("新密码长度至少 6 位")
+	}
+	salt, err := crypto.GenerateSalt()
+	if err != nil {
+		return err
+	}
+	hash := crypto.HashPassword(newPassword, salt)
+	res, err := s.db.Exec(
+		`UPDATE users SET password = ?, salt = ?, updated_at = ? WHERE id = ?`,
+		hash, salt, timeutil.NowUTC(), targetID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("用户不存在")
+	}
+	return nil
+}
+
+func (s *Service) DeleteUser(actorID, targetID int64) error {
+	if actorID == targetID {
+		return errors.New("不能删除当前登录的管理员账号")
+	}
+	res, err := s.db.Exec(`DELETE FROM users WHERE id = ?`, targetID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errors.New("用户不存在")
+	}
+	return nil
+}
+
 func (s *Service) ListLoginLogs(limit int) ([]LoginLogRow, error) {
 	if limit <= 0 || limit > 300 {
 		limit = 100
