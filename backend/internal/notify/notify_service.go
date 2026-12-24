@@ -576,8 +576,12 @@ func (s *Service) InitTelegramBot(rawToken string) (InitTelegramBotResult, error
 	})
 	_ = postJSON("setMyCommands", map[string]any{
 		"commands": []map[string]string{
-			{"command": "start", "description": "激活机器人并用于自动获取 Chat ID"},
-			{"command": "id", "description": "发送一条消息以便在后台识别会话"},
+			{"command": "start", "description": "激活机器人并查看 Chat ID"},
+			{"command": "check", "description": "查看学生学习与任务完成总览"},
+			{"command": "tasks", "description": "查看近期任务进度"},
+			{"command": "mistakes", "description": "查看高频错词 Top 10"},
+			{"command": "id", "description": "获取当前会话 Chat ID"},
+			{"command": "help", "description": "显示命令帮助"},
 		},
 	})
 

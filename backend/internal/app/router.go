@@ -161,6 +161,12 @@ func RunDailyTaskScheduler(db *sql.DB, interval time.Duration, stop <-chan struc
 	}
 }
 
+// RunTelegramCommandPoller listens for bot commands (/start, /id, /check, /tasks, /mistakes, /help) on active Telegram bots.
+func RunTelegramCommandPoller(db *sql.DB, stop <-chan struct{}) {
+	notifySvc := notify.NewService(db)
+	notifySvc.RunBotPoller(stop)
+}
+
 func corsMiddleware(allowedOrigin string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := allowedOrigin

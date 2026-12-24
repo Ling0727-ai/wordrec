@@ -36,6 +36,7 @@ func main() {
 	// Start background scheduler for auto daily tasks (runs immediately once + every 15 minutes).
 	stopSched := make(chan struct{})
 	go app.RunDailyTaskScheduler(db, 15*time.Minute, stopSched)
+	go app.RunTelegramCommandPoller(db, stopSched)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
