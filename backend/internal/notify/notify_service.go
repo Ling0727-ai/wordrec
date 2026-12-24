@@ -423,6 +423,7 @@ func (s *Service) DiscoverTelegramChats(rawToken string) (DiscoverTelegramChatsR
 	out := DiscoverTelegramChatsResult{
 		BotUsername: meData.Result.Username,
 		BotName:     meData.Result.FirstName,
+		StartURL:    fmt.Sprintf("https://t.me/%s?start=wordrec", meData.Result.Username),
 		Chats:       make([]TelegramChatOption, 0),
 	}
 
@@ -510,6 +511,83 @@ func (s *Service) DiscoverTelegramChats(rawToken string) (DiscoverTelegramChatsR
 	}
 
 	return out, nil
+}
+
+// InitTelegramBot initializes a brand-new @BotFather bot with WordRec description, commands, and clears any stale webhook.
+func (s *Service) InitTelegramBot(rawToken string) (InitTelegramBotResult, error) {
+	token := normalizeBotToken(rawToken)
+	if token == "" {
+		return InitTelegramBotResult{}, errors.New("请先填写 @BotFather 生成的 Bot Token")
+	}
+	if !botTokenPattern.MatchString(token) {
+		return InitTelegramBotResult{}, errors.New("Bot Token 格式不正确，应类似 123456789:AAH...")
+	}
+
+	// 1. Verify token via getMe
+	meResp, err := s.client.Get(fmt.Sprintf("https://api.telegram.org/bot%s/getMe", token))
+	if err != nil {
+		return InitTelegramBotResult{}, fmt.Errorf("连接 Telegram API 失败: %w", err)
+	}
+	defer meResp.Body.Close()
+	meRaw, _ := io.ReadAll(io.LimitReader(meResp.Body, 4096))
+	var meData struct {
+		OK          bool   `json:"ok"`
+		Description string `json:"description"`
+		Result      struct {
+			Username  string `json:"username"`
+			FirstName string `json:"first_name"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(meRaw, &meData); err != nil || !meData.OK {
+		if strings.Contains(strings.ToLower(meData.Description), "unauthorized") {
+			return InitTelegramBotResult{}, errors.New("Bot Token 无效，请检查是否完整复制了 @BotFather 的 HTTP API Token")
+		}
+		if meData.Description != "" {
+			return InitTelegramBotResult{}, fmt.Errorf("验证 Token 失败: %s", meData.Description)
+		}
+		return InitTelegramBotResult{}, fmt.Errorf("验证 Token 失败 (%d)", meResp.StatusCode)
+	}
+
+	postJSON := func(method string, body map[string]any) error {
+		b, _ := json.Marshal(body)
+		req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("https://api.telegram.org/bot%s/%s", token, method), bytes.NewReader(b))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := s.client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer resp.Body.Close()
+		_, _ = io.ReadAll(io.LimitReader(resp.Body, 1024))
+		return nil
+	}
+
+	// 2. Clear any stale webhook so getUpdates can discover Chat ID cleanly.
+	_ = postJSON("deleteWebhook", map[string]any{"drop_pending_updates": false})
+
+	// 3. Configure bot descriptions & commands menu.
+	_ = postJSON("setMyShortDescription", map[string]any{
+		"short_description": "词迹 WordRec 背诵任务与学习通知机器人",
+	})
+	_ = postJSON("setMyDescription", map[string]any{
+		"description": "这是词迹 WordRec 的通知机器人，用于自动推送背诵任务下发、每日随机任务生成和邀请码提醒。发送 /start 即可激活当前会话并让系统自动识别你的 Chat ID。",
+	})
+	_ = postJSON("setMyCommands", map[string]any{
+		"commands": []map[string]string{
+			{"command": "start", "description": "激活机器人并用于自动获取 Chat ID"},
+			{"command": "id", "description": "发送一条消息以便在后台识别会话"},
+		},
+	})
+
+	startURL := fmt.Sprintf("https://t.me/%s?start=wordrec", meData.Result.Username)
+	return InitTelegramBotResult{
+		BotUsername: meData.Result.Username,
+		BotName:     meData.Result.FirstName,
+		StartURL:    startURL,
+		Message:     fmt.Sprintf("已初始化 @%s（已写入简介、命令菜单并清理旧 Webhook），请点击链接打开 Bot 发送 /start 后再获取 Chat ID。", meData.Result.Username),
+	}, nil
 }
 
 func (s *Service) sendGeneric(urlStr string, payload EventPayload) error {

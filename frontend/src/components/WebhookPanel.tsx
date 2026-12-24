@@ -1,4 +1,4 @@
-import { Bell, CheckCircle2, Search, Send, Trash2 } from 'lucide-react'
+import { Bell, CheckCircle2, ExternalLink, Search, Send, Sparkles, Trash2 } from 'lucide-react'
 import { FormEvent, useCallback, useEffect, useState } from 'react'
 import { apiRequest, WebhookConfig } from '../api/client'
 
@@ -18,7 +18,15 @@ interface TelegramChatOption {
 interface DiscoverTelegramChatsResult {
   bot_username: string
   bot_name: string
+  start_url?: string
   chats: TelegramChatOption[]
+}
+
+interface InitTelegramBotResult {
+  bot_username: string
+  bot_name: string
+  start_url: string
+  message: string
 }
 
 interface WebhookPanelProps {
@@ -49,7 +57,8 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
   const [whChatId, setWhChatId] = useState('')
   const [whEvents, setWhEvents] = useState<string[]>(['assignment_created', 'daily_task_generated'])
   const [discovering, setDiscovering] = useState(false)
-  const [botInfo, setBotInfo] = useState<{ username: string; name: string } | null>(null)
+  const [initializing, setInitializing] = useState(false)
+  const [botInfo, setBotInfo] = useState<{ username: string; name: string; startUrl?: string } | null>(null)
   const [discoveredChats, setDiscoveredChats] = useState<TelegramChatOption[] | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [testingId, setTestingId] = useState<number | null>(null)
@@ -69,6 +78,34 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
     setWhEvents((prev) => (prev.includes(key) ? prev.filter((x) => x !== key) : [...prev, key]))
   }
 
+  const handleInitBot = async () => {
+    setMsg('')
+    setErr('')
+    if (!whToken.trim()) {
+      setErr('请先填入 @BotFather 生成的 HTTP API Token')
+      return
+    }
+    setInitializing(true)
+    const res = await apiRequest<InitTelegramBotResult>(`${apiBase}/telegram/init`, {
+      method: 'POST',
+      body: JSON.stringify({ bot_token: whToken }),
+    })
+    setInitializing(false)
+    if (res.ok && res.data) {
+      setBotInfo({
+        username: res.data.bot_username,
+        name: res.data.bot_name,
+        startUrl: res.data.start_url,
+      })
+      if (!whName.trim() && res.data.bot_name) {
+        setWhName(`${res.data.bot_name} (@${res.data.bot_username})`)
+      }
+      setMsg(res.data.message)
+    } else {
+      setErr(res.error || '初始化 Bot 失败')
+    }
+  }
+
   const handleDiscoverChats = async () => {
     setMsg('')
     setErr('')
@@ -83,7 +120,11 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
     })
     setDiscovering(false)
     if (res.ok && res.data) {
-      setBotInfo({ username: res.data.bot_username, name: res.data.bot_name })
+      setBotInfo({
+        username: res.data.bot_username,
+        name: res.data.bot_name,
+        startUrl: res.data.start_url || `https://t.me/${res.data.bot_username}?start=wordrec`,
+      })
       setDiscoveredChats(res.data.chats)
       if (!whName.trim() && res.data.bot_name) {
         setWhName(`${res.data.bot_name} (@${res.data.bot_username})`)
@@ -245,6 +286,16 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
                   />
                   <button
                     type="button"
+                    className="btn btn-primary"
+                    disabled={initializing || !whToken.trim()}
+                    onClick={() => void handleInitBot()}
+                    title="为刚在 @BotFather 创建的新机器人自动写入简介、命令菜单并清理旧 Webhook"
+                  >
+                    <Sparkles size={14} />
+                    {initializing ? '初始化中...' : '一键初始化 Bot'}
+                  </button>
+                  <button
+                    type="button"
                     className="btn btn-outline"
                     disabled={discovering || !whToken.trim()}
                     onClick={() => void handleDiscoverChats()}
@@ -254,9 +305,23 @@ export function WebhookPanel({ apiBase, description }: WebhookPanelProps) {
                   </button>
                 </div>
                 {botInfo && (
-                  <div style={{ marginTop: 6, fontSize: 12, color: 'var(--success)', display: 'flex', alignItems: 'center', gap: 4 }}>
-                    <CheckCircle2 size={13} />
-                    已验证 Bot：{botInfo.name}（@{botInfo.username}）
+                  <div style={{ marginTop: 8, fontSize: 12.5, color: 'var(--success)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                      <CheckCircle2 size={13} />
+                      已验证 Bot：{botInfo.name}（@{botInfo.username}）
+                    </span>
+                    {botInfo.startUrl && (
+                      <a
+                        href={botInfo.startUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-outline btn-sm"
+                        style={{ padding: '2px 8px', fontSize: 12 }}
+                      >
+                        <ExternalLink size={12} />
+                        打开 @{botInfo.username} 发送 /start
+                      </a>
+                    )}
                   </div>
                 )}
               </div>

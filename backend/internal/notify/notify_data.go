@@ -50,7 +50,15 @@ type TelegramChatOption struct {
 type DiscoverTelegramChatsResult struct {
 	BotUsername string               `json:"bot_username"`
 	BotName     string               `json:"bot_name"`
+	StartURL    string               `json:"start_url"`
 	Chats       []TelegramChatOption `json:"chats"`
+}
+
+type InitTelegramBotResult struct {
+	BotUsername string `json:"bot_username"`
+	BotName     string `json:"bot_name"`
+	StartURL    string `json:"start_url"`
+	Message     string `json:"message"`
 }
 
 type EventPayload struct {

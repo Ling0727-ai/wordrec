@@ -102,3 +102,17 @@ func (h *Handler) DiscoverTelegramChats(c *gin.Context) {
 	}
 	httpx.OK(c, res)
 }
+
+func (h *Handler) InitTelegramBot(c *gin.Context) {
+	var req DiscoverTelegramChatsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		httpx.BadRequest(c, "请求格式错误")
+		return
+	}
+	res, err := h.svc.InitTelegramBot(req.BotToken)
+	if err != nil {
+		httpx.BadRequest(c, err.Error())
+		return
+	}
+	httpx.OK(c, res)
+}
