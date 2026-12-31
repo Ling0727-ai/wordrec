@@ -92,13 +92,13 @@ func (s *Service) GetStudentDetail(studentID int64) (StudentDetail, error) {
 		LIMIT 30
 	`, studentID)
 	if err == nil {
-		defer rrows.Close()
 		for rrows.Next() {
 			var r StudentRecordDetail
 			if err := rrows.Scan(&r.ID, &r.Range, &r.CC, &r.IC, &r.CreatedAt); err == nil {
 				d.Records = append(d.Records, r)
 			}
 		}
+		_ = rrows.Close()
 	}
 
 	d.Mistakes = make([]StudentMistakeDetail, 0)
@@ -111,13 +111,13 @@ func (s *Service) GetStudentDetail(studentID int64) (StudentDetail, error) {
 		LIMIT 100
 	`, studentID)
 	if err == nil {
-		defer mrows.Close()
 		for mrows.Next() {
 			var m StudentMistakeDetail
 			if err := mrows.Scan(&m.WID, &m.Word, &m.Trans, &m.POS, &m.Times, &m.UpdatedAt); err == nil {
 				d.Mistakes = append(d.Mistakes, m)
 			}
 		}
+		_ = mrows.Close()
 	}
 
 	d.StudiedWords = make([]StudentStudiedWord, 0)
@@ -133,7 +133,6 @@ func (s *Service) GetStudentDetail(studentID int64) (StudentDetail, error) {
 		LIMIT 200
 	`, studentID)
 	if err == nil {
-		defer srows.Close()
 		for srows.Next() {
 			var sw StudentStudiedWord
 			var lastRes int
@@ -154,6 +153,7 @@ func (s *Service) GetStudentDetail(studentID int64) (StudentDetail, error) {
 				d.StudiedWords = append(d.StudiedWords, sw)
 			}
 		}
+		_ = srows.Close()
 	}
 	return d, nil
 }

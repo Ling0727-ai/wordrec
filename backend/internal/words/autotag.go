@@ -372,24 +372,24 @@ func (s *Service) ListTags() (WordTagsResult, error) {
 	sources := make([]string, 0)
 	srows, err := s.db.Query(`SELECT DISTINCT source FROM words WHERE source != '' ORDER BY source ASC`)
 	if err == nil {
-		defer srows.Close()
 		for srows.Next() {
 			var v string
 			if err := srows.Scan(&v); err == nil {
 				sources = append(sources, v)
 			}
 		}
+		_ = srows.Close()
 	}
 	diffs := make([]string, 0)
 	drows, err := s.db.Query(`SELECT DISTINCT difficulty FROM words WHERE difficulty != '' ORDER BY CASE difficulty WHEN '简单' THEN 1 WHEN '中等' THEN 2 WHEN '较难' THEN 3 WHEN '困难' THEN 4 ELSE 5 END ASC`)
 	if err == nil {
-		defer drows.Close()
 		for drows.Next() {
 			var v string
 			if err := drows.Scan(&v); err == nil {
 				diffs = append(diffs, v)
 			}
 		}
+		_ = drows.Close()
 	}
 	if posList == nil {
 		posList = []string{}

@@ -112,13 +112,13 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 		SELECT DISTINCT substr(last_review_at, 1, 10) FROM word_memory WHERE uid = ?
 	`, uid, uid)
 	if derr == nil {
-		defer drows.Close()
 		for drows.Next() {
 			var ds string
 			if err := drows.Scan(&ds); err == nil && len(ds) == 10 {
 				dateSet[ds] = struct{}{}
 			}
 		}
+		_ = drows.Close()
 	}
 	streak := 0
 	cursor := now
@@ -141,7 +141,6 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 		WHERE uid = ?
 	`, uid)
 	if err == nil {
-		defer mrows.Close()
 		sumRet := 0
 		cnt := 0
 		for mrows.Next() {
@@ -154,6 +153,7 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 				cnt++
 			}
 		}
+		_ = mrows.Close()
 		if cnt > 0 {
 			ov.AvgRetention = sumRet / cnt
 		}
@@ -181,7 +181,6 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 		LIMIT 20
 	`, uid)
 	if err == nil {
-		defer arows.Close()
 		today := now.Format("2006-01-02")
 		for arows.Next() {
 			var a StudentAssignment
@@ -209,6 +208,7 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 				ov.Assignments = append(ov.Assignments, a)
 			}
 		}
+		_ = arows.Close()
 	}
 
 	ov.RecentRecords = make([]RecordSummary, 0)
@@ -220,13 +220,13 @@ func (s *Service) Overview(uid int64) (StudentOverview, error) {
 		LIMIT 10
 	`, uid)
 	if err == nil {
-		defer rrows.Close()
 		for rrows.Next() {
 			var r RecordSummary
 			if err := rrows.Scan(&r.ID, &r.Range, &r.CC, &r.IC, &r.CreatedAt); err == nil {
 				ov.RecentRecords = append(ov.RecentRecords, r)
 			}
 		}
+		_ = rrows.Close()
 	}
 	return ov, nil
 }
@@ -485,7 +485,6 @@ func (s *Service) BuildSession(uid int64, mode string, limit int) (SessionResult
 	if err != nil {
 		return SessionResult{}, err
 	}
-	defer rows.Close()
 
 	words := make([]SessionWord, 0)
 	for rows.Next() {
@@ -497,6 +496,7 @@ func (s *Service) BuildSession(uid int64, mode string, limit int) (SessionResult
 			&st.Reps, &st.IntervalDays, &st.Ease, &st.Lapses, &st.Stability, &st.LastResult,
 			&lastRaw, &nextRaw,
 		); err != nil {
+			_ = rows.Close()
 			return SessionResult{}, err
 		}
 		hasMem := lastRaw != ""
@@ -512,6 +512,7 @@ func (s *Service) BuildSession(uid int64, mode string, limit int) (SessionResult
 		}
 		words = append(words, w)
 	}
+	_ = rows.Close()
 
 	// In smart mode, mix in a few previously learned/mastered words as anti-guess spot-checks.
 	if mode == "smart" && len(words) >= 4 {
@@ -541,7 +542,6 @@ func (s *Service) BuildSession(uid int64, mode string, limit int) (SessionResult
 			LIMIT ?
 		`, uid, nowStr, spotQuota+len(existingIDs))
 		if serr == nil {
-			defer srows.Close()
 			rngSpot := rand.New(rand.NewSource(time.Now().UnixNano()))
 			added := 0
 			for srows.Next() && added < spotQuota {
@@ -581,6 +581,7 @@ func (s *Service) BuildSession(uid int64, mode string, limit int) (SessionResult
 				existingIDs[w.ID] = struct{}{}
 				added++
 			}
+			_ = srows.Close()
 		}
 	}
 
@@ -595,13 +596,13 @@ func (s *Service) BuildSession(uid int64, mode string, limit int) (SessionResult
 	pool := make([]string, 0, 60)
 	prows, err := s.db.Query(`SELECT trans FROM words ORDER BY RANDOM() LIMIT 80`)
 	if err == nil {
-		defer prows.Close()
 		for prows.Next() {
 			var tr string
 			if err := prows.Scan(&tr); err == nil && tr != "" {
 				pool = append(pool, tr)
 			}
 		}
+		_ = prows.Close()
 	}
 
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"database/sql"
 	"net/http"
 	"time"
@@ -43,6 +44,12 @@ func NewRouter(db *sql.DB, cfg Config) *gin.Engine {
 	teacherSvc.SetNotifyHook(notifySvc.DispatchForOwner)
 
 	r.GET("/healthz", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if err := db.PingContext(ctx); err != nil {
+			httpx.Error(c, http.StatusServiceUnavailable, "database unavailable")
+			return
+		}
 		httpx.OK(c, gin.H{"status": "ok"})
 	})
 
